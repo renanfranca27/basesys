@@ -7,6 +7,8 @@ import { MidwayHub } from './components/MidwayHub';
 import { ProductLandingPage } from './components/ProductLandingPage';
 import { Footer } from './components/Footer';
 import { DemoModal } from './components/DemoModal';
+import { AdminPortal } from './components/AdminPortal';
+import { CheckoutModal } from './components/CheckoutModal';
 
 const HOME_TITLE = 'Basesys — Gestão e Tecnologia | NexaERP e Sistemas Sob Medida';
 
@@ -16,6 +18,10 @@ function getSlugFromHash(): string | null {
   if (!match) return null;
   const slug = match[1];
   return PRODUCTS.some((p) => p.slug === slug) ? slug : null;
+}
+
+function isAdminHash(): boolean {
+  return window.location.hash.toLowerCase().startsWith('#/admin');
 }
 
 function getInitialDarkMode(): boolean {
@@ -33,10 +39,14 @@ export default function App() {
   const [activeProductSlug, setActiveProductSlug] = useState<string | null>(() =>
     getSlugFromHash()
   );
+  const [adminOpen, setAdminOpen] = useState<boolean>(() => isAdminHash());
   const [selectedSegmentId, setSelectedSegmentId] = useState<NexaSegmentId>('lojas-varejo');
   const [isDark, setIsDark] = useState<boolean>(() => getInitialDarkMode());
   const [demoModalOpen, setDemoModalOpen] = useState(false);
   const [demoInterestKey, setDemoInterestKey] = useState<string | undefined>(undefined);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [checkoutSlug, setCheckoutSlug] = useState<string | undefined>(undefined);
+  const [checkoutPlan, setCheckoutPlan] = useState<string | undefined>(undefined);
 
   const scrollTimerRef = useRef<number | null>(null);
   const skipNextHashScrollRef = useRef(false);
@@ -62,7 +72,9 @@ export default function App() {
 
   useEffect(() => {
     const handleHashChange = () => {
-      const nextSlug = getSlugFromHash();
+      const nextAdmin = isAdminHash();
+      const nextSlug = nextAdmin ? null : getSlugFromHash();
+      setAdminOpen(nextAdmin);
       setActiveProductSlug(nextSlug);
       if (skipNextHashScrollRef.current) {
         skipNextHashScrollRef.current = false;
@@ -95,6 +107,7 @@ export default function App() {
   };
 
   const navigateToProduct = (slug: string, segmentId?: NexaSegmentId) => {
+    setAdminOpen(false);
     if (segmentId) {
       setSelectedSegmentId(segmentId);
     }
@@ -113,6 +126,7 @@ export default function App() {
   };
 
   const navigateHome = (sectionId?: string) => {
+    setAdminOpen(false);
     if (window.location.hash && window.location.hash !== '#/') {
       skipNextHashScrollRef.current = true;
       window.location.hash = '#/';
@@ -126,9 +140,25 @@ export default function App() {
     }
   };
 
+  const navigateAdmin = () => {
+    setActiveProductSlug(null);
+    setAdminOpen(true);
+    if (window.location.hash !== '#/admin') {
+      skipNextHashScrollRef.current = true;
+      window.location.hash = '#/admin';
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const openDemoModal = (interestKey?: string) => {
     setDemoInterestKey(interestKey ?? activeProductSlug ?? PRODUCTS[0].slug);
     setDemoModalOpen(true);
+  };
+
+  const openCheckout = (slug?: string, planName?: string) => {
+    setCheckoutSlug(slug ?? activeProductSlug ?? 'tramite');
+    setCheckoutPlan(planName);
+    setCheckoutOpen(true);
   };
 
   const activeProduct = activeProductSlug
@@ -150,17 +180,22 @@ export default function App() {
           isDark={isDark}
           onToggleTheme={() => setIsDark((prev) => !prev)}
           onNavigateHome={navigateHome}
+          onNavigateAdmin={navigateAdmin}
+          onOpenCheckout={() => openCheckout()}
           onOpenDemoModal={openDemoModal}
         />
 
         <main id="conteudo-principal" className="flex-1">
-          {activeProduct ? (
+          {adminOpen ? (
+            <AdminPortal onBackHome={() => navigateHome()} />
+          ) : activeProduct ? (
             <ProductLandingPage
               key={activeProduct.slug}
               product={activeProduct}
               initialSegmentId={selectedSegmentId}
               onBackToHub={() => navigateHome()}
               onOpenDemoModal={openDemoModal}
+              onOpenCheckout={openCheckout}
             />
           ) : (
             <MidwayHub
@@ -171,7 +206,7 @@ export default function App() {
           )}
         </main>
 
-        <Footer onNavigateHome={navigateHome} />
+        <Footer onNavigateHome={navigateHome} onNavigateAdmin={navigateAdmin} />
 
         <motion.button
           type="button"
@@ -195,6 +230,13 @@ export default function App() {
           isOpen={demoModalOpen}
           defaultProductSlug={demoInterestKey}
           onClose={() => setDemoModalOpen(false)}
+        />
+
+        <CheckoutModal
+          isOpen={checkoutOpen}
+          defaultProductSlug={checkoutSlug}
+          defaultPlanName={checkoutPlan}
+          onClose={() => setCheckoutOpen(false)}
         />
       </div>
     </MotionConfig>

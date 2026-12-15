@@ -6,6 +6,8 @@ interface NavbarProps {
   isDark: boolean;
   onToggleTheme: () => void;
   onNavigateHome: (sectionId?: string) => void;
+  onNavigateAdmin: () => void;
+  onOpenCheckout: () => void;
   onOpenDemoModal: (productId?: string) => void;
 }
 
@@ -14,6 +16,8 @@ export function Navbar({
   isDark,
   onToggleTheme,
   onNavigateHome,
+  onNavigateAdmin,
+  onOpenCheckout,
   onOpenDemoModal,
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -141,6 +145,22 @@ export function Navbar({
 
             <button
               type="button"
+              onClick={onNavigateAdmin}
+              className="hidden lg:inline-flex items-center justify-center rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:text-slate-200 dark:hover:bg-[#161E35] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Painel Admin
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenCheckout}
+              className="hidden sm:inline-flex items-center justify-center rounded-xl border border-[#06285A]/20 bg-[#06285A]/5 px-3.5 py-2 text-xs font-semibold text-[#06285A] hover:bg-[#06285A]/10 dark:border-[#F36319]/30 dark:bg-[#F36319]/10 dark:text-[#F36319] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Contratar
+            </button>
+
+            <button
+              type="button"
               onClick={() => onOpenDemoModal(activeSlug ?? undefined)}
               className="hidden sm:inline-flex items-center justify-center rounded-xl bg-[#06285A] px-4 py-2 text-sm font-semibold text-white transition-all duration-150 hover:bg-[#0D3878] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F36319] focus-visible:ring-offset-2 dark:bg-[#F36319] dark:text-slate-950 dark:shadow-[0_0_24px_rgba(243,99,25,0.22)] dark:hover:bg-[#FF7A38] dark:focus-visible:ring-offset-[#11172B] whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -175,13 +195,35 @@ export function Navbar({
                   </li>
                 ))}
               </ul>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onNavigateAdmin();
+                  }}
+                  className="flex items-center justify-center rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-700 dark:border-white/10 dark:text-slate-200 cursor-pointer"
+                >
+                  Painel Admin
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onOpenCheckout();
+                  }}
+                  className="flex items-center justify-center rounded-xl border border-[#06285A]/20 bg-[#06285A]/5 px-3 py-2.5 text-xs font-semibold text-[#06285A] dark:border-[#F36319]/30 dark:text-[#F36319] cursor-pointer"
+                >
+                  Contratar
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => {
                   setMobileOpen(false);
                   onOpenDemoModal(activeSlug ?? undefined);
                 }}
-                className="mt-3 flex w-full items-center justify-center rounded-xl bg-[#06285A] px-4 py-3 text-sm font-semibold text-white hover:bg-[#0D3878] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F36319] dark:bg-[#F36319] dark:text-slate-950 dark:hover:bg-[#FF7A38] cursor-pointer"
+                className="mt-2 flex w-full items-center justify-center rounded-xl bg-[#06285A] px-4 py-3 text-sm font-semibold text-white hover:bg-[#0D3878] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F36319] dark:bg-[#F36319] dark:text-slate-950 dark:hover:bg-[#FF7A38] cursor-pointer"
               >
                 Agendar Demonstração
               </button>

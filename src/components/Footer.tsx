@@ -2,9 +2,10 @@ import { COMPANY_CONTACT } from '../data/products';
 
 interface FooterProps {
   onNavigateHome: (sectionId?: string) => void;
+  onNavigateAdmin: () => void;
 }
 
-export function Footer({ onNavigateHome }: FooterProps) {
+export function Footer({ onNavigateHome, onNavigateAdmin }: FooterProps) {
   const navLinks = [
     { label: 'Soluções', target: 'solucoes' },
     { label: 'Resultados', target: 'resultados' },
@@ -54,6 +55,15 @@ export function Footer({ onNavigateHome }: FooterProps) {
                   </button>
                 </li>
               ))}
+              <li>
+                <button
+                  type="button"
+                  onClick={onNavigateAdmin}
+                  className="rounded-sm transition-colors hover:text-[#06285A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F36319] dark:hover:text-[#F36319] cursor-pointer"
+                >
+                  Painel Admin
+                </button>
+              </li>
             </ul>
           </nav>
 

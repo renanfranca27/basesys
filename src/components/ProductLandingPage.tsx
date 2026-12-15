@@ -3,13 +3,17 @@ import {
   ArrowLeft,
   ArrowRight,
   Blocks,
+  CalendarClock,
   Check,
+  Gavel,
+  MessageCircle,
   Quote,
   Scissors,
   ShieldCheck,
   ShoppingBag,
   ShoppingCart,
   UtensilsCrossed,
+  Wallet,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { BasesysProduct, NexaSegmentId } from '../data/products';
@@ -21,6 +25,7 @@ interface ProductLandingPageProps {
   initialSegmentId?: NexaSegmentId;
   onBackToHub: () => void;
   onOpenDemoModal: (interestKey: string) => void;
+  onOpenCheckout?: (productSlug: string, planName?: string) => void;
 }
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -35,6 +40,16 @@ function getSegmentIcon(id: NexaSegmentId) {
       return UtensilsCrossed;
     case 'saloes-barbearias':
       return Scissors;
+    case 'painel-prazos':
+      return CalendarClock;
+    case 'pje-djen':
+      return Gavel;
+    case 'whatsapp-triagem':
+      return MessageCircle;
+    case 'financeiro-honorarios':
+      return Wallet;
+    default:
+      return Blocks;
   }
 }
 
@@ -43,6 +58,7 @@ export function ProductLandingPage({
   initialSegmentId,
   onBackToHub,
   onOpenDemoModal,
+  onOpenCheckout,
 }: ProductLandingPageProps) {
   const [selectedModuleIdx, setSelectedModuleIdx] = useState(() => {
     if (!initialSegmentId) return 0;
@@ -654,22 +670,49 @@ export function ProductLandingPage({
                   </ul>
                 </div>
 
-                <footer className="mt-8">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenDemoModal(
-                        plan.name.includes('Sob Medida') ? 'sob-medida' : currentModule.id
-                      )
-                    }
-                    className={`w-full rounded-xl px-4 py-3 text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F36319] ${
-                      plan.recommended
-                        ? 'bg-[#06285A] text-white hover:bg-[#0D3878] dark:bg-[#F36319] dark:text-slate-950 dark:hover:bg-[#FF7A38]'
-                        : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-white/15 dark:bg-[#0B0F1D] dark:text-white dark:hover:bg-[#1D2745]'
-                    }`}
-                  >
-                    Solicitar Proposta {plan.name}
-                  </button>
+                <footer className="mt-8 space-y-2">
+                  {onOpenCheckout && /^R\$/.test(plan.priceLabel) ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onOpenCheckout(product.slug, plan.name)}
+                        className={`w-full rounded-xl px-4 py-3 text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F36319] ${
+                          plan.recommended
+                            ? 'bg-[#06285A] text-white hover:bg-[#0D3878] dark:bg-[#F36319] dark:text-slate-950 dark:hover:bg-[#FF7A38]'
+                            : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-white/15 dark:bg-[#0B0F1D] dark:text-white dark:hover:bg-[#1D2745]'
+                        }`}
+                      >
+                        Assinar {plan.name} (Pix / Cartão)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenDemoModal(
+                            plan.name.includes('Sob Medida') ? 'sob-medida' : currentModule.id
+                          )
+                        }
+                        className="w-full rounded-xl px-4 py-2 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+                      >
+                        Ou agendar demonstração
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenDemoModal(
+                          plan.name.includes('Sob Medida') ? 'sob-medida' : currentModule.id
+                        )
+                      }
+                      className={`w-full rounded-xl px-4 py-3 text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F36319] ${
+                        plan.recommended
+                          ? 'bg-[#06285A] text-white hover:bg-[#0D3878] dark:bg-[#F36319] dark:text-slate-950 dark:hover:bg-[#FF7A38]'
+                          : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-white/15 dark:bg-[#0B0F1D] dark:text-white dark:hover:bg-[#1D2745]'
+                      }`}
+                    >
+                      Solicitar Proposta {plan.name}
+                    </button>
+                  )}
                 </footer>
               </motion.article>
             ))}

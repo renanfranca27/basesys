@@ -2,7 +2,11 @@ export type NexaSegmentId =
   | 'lojas-varejo'
   | 'mercados-padarias'
   | 'bares-restaurantes'
-  | 'saloes-barbearias';
+  | 'saloes-barbearias'
+  | 'painel-prazos'
+  | 'pje-djen'
+  | 'whatsapp-triagem'
+  | 'financeiro-honorarios';
 
 export type PreviewRowState = 'Concluído' | 'Ativo' | 'Em análise';
 
@@ -394,7 +398,238 @@ export const NEXA_PRODUCT: BasesysProduct = {
   ],
 };
 
-export const PRODUCTS: BasesysProduct[] = [NEXA_PRODUCT];
+export const TRAMITE_MODULES: ProductModule[] = [
+  {
+    id: 'painel-prazos',
+    code: '01',
+    name: 'Painel & Prazos',
+    shortTag: 'Prazos em dias úteis, audiências e pauta do dia',
+    summary: 'Controle absoluto dos prazos processuais por calendário forense.',
+    cardHighlights: [
+      'Pauta do dia unificada',
+      'Feriados e calendário forense',
+      'Alertas de urgência por equipe',
+    ],
+    workflow:
+      'Acompanhe todos os prazos fatais, audiências e compromissos da semana em uma pauta única, com contagem automática em dias úteis e alertas antecipados para cada responsável.',
+    capabilities: [
+      'Cálculo de prazos considerando feriados nacionais e estaduais por tribunal',
+      'Distribuição de tarefas e audiências por equipe ou advogado',
+      'Indicadores diários de cumprimento e prazos críticos',
+      'Histórico auditável de cada conclusão e ciência',
+    ],
+    impactMetric: 'Zero perda de prazo com pauta unificada por equipe',
+    previewTitle: 'Trâmite — Painel Jurídico',
+    previewSubtitle: 'Prazos, audiências e intimações em um só lugar',
+    previewRows: [
+      { label: 'Protocolar réplica à contestação', detail: 'Vence hoje · Crítica', value: 'TRT2', state: 'Em análise' },
+      { label: 'Audiência de Conciliação Prévia', detail: 'Videoconferência · 10:30', value: 'TJSP', state: 'Ativo' },
+      { label: 'Guia ITCMD emitida para cliente', detail: 'Prazo cumprido', value: '100%', state: 'Concluído' },
+    ],
+    previewKpis: [
+      { label: 'Prazos em dia', value: '100%' },
+      { label: 'Intimações lidas', value: 'Automático' },
+    ],
+  },
+  {
+    id: 'pje-djen',
+    code: '02',
+    name: 'PJe, DJEN & DataJud',
+    shortTag: 'Leitura de intimações e monitoramento de processos',
+    summary: 'Captura automática de publicações e movimentações processuais.',
+    cardHighlights: [
+      'Leitura automática do DJEN',
+      'Consulta DataJud e MNI/PJe',
+      'Certidões e peças integradas',
+    ],
+    workflow:
+      'Receba intimações do DJEN e andamentos do DataJud diretamente na caixa de cartório, dê ciência e lance o prazo em um clique, sem depender de conferência manual diária.',
+    capabilities: [
+      'Monitoramento automático de processos pelo número CNJ',
+      'Download de certidões oficiais do DJEN em PDF',
+      'Editor de peças com preenchimento automático de dados do processo',
+      'Controle de acesso por processo e segredo de justiça',
+    ],
+    impactMetric: 'Economia de horas diárias na triagem de publicações',
+    previewTitle: 'Trâmite — Cartório & DJEN',
+    previewSubtitle: 'Intimações judiciais e andamentos em tempo real',
+    previewRows: [
+      { label: 'TRT2 · Intimação de Audiência', detail: '0011245-89.2026.5.02.0038', value: '5d úteis', state: 'Ativo' },
+      { label: 'TRF3 · Intimação SISBAJUD', detail: '5024180-77.2026.4.03.6100', value: '10d úteis', state: 'Em análise' },
+      { label: 'Movimentação DataJud conferida', detail: 'Andamento registrado', value: 'OK', state: 'Concluído' },
+    ],
+    previewKpis: [
+      { label: 'Tribunais', value: 'DataJud + DJEN' },
+      { label: 'Ciência', value: '1 clique' },
+    ],
+  },
+  {
+    id: 'whatsapp-triagem',
+    code: '03',
+    name: 'WhatsApp & Assistente',
+    shortTag: 'Atendimento por setores com triagem jurídica',
+    summary: 'Atendimento organizado por setor com assistente virtual opcional.',
+    cardHighlights: [
+      'Setores configuráveis pelo admin',
+      'Assistente de triagem de leads',
+      'Histórico vinculado ao cliente',
+    ],
+    workflow:
+      'Centralize o WhatsApp do escritório por setores (Recepção, Cível, Trabalhista, Financeiro ou setores próprios), com transferência entre advogados e triagem inteligente para novos contatos.',
+    capabilities: [
+      'Múltiplos setores com controle de permissões por cargo',
+      'Assistente virtual que coleta dados iniciais sem opinar nem passar preço',
+      'Envio rápido de resumo do processo autorizado ao cliente',
+      'Registro de notas internas na conversa',
+    ],
+    impactMetric: 'Atendimento ágil sem perder histórico no celular pessoal',
+    previewTitle: 'Trâmite — WhatsApp por Setores',
+    previewSubtitle: 'Caixa compartilhada da equipe jurídica',
+    previewRows: [
+      { label: 'Setor Trabalhista', detail: '3 conversas em atendimento', value: 'Ativo', state: 'Ativo' },
+      { label: 'Triagem Assistente', detail: 'Novo contato qualificado', value: 'Lead', state: 'Em análise' },
+      { label: 'Resumo enviado ao cliente', detail: 'Andamento autorizado', value: 'Entregue', state: 'Concluído' },
+    ],
+    previewKpis: [
+      { label: 'Setores', value: 'Ilimitados' },
+      { label: 'Triagem', value: '24/7' },
+    ],
+  },
+  {
+    id: 'financeiro-honorarios',
+    code: '04',
+    name: 'Financeiro & Honorários',
+    shortTag: 'Contratos, horas, despesas e faturamento',
+    summary: 'Controle financeiro jurídico com apontamento de horas e faturas.',
+    cardHighlights: [
+      'Contratos de honorários',
+      'Apontamento de horas e custas',
+      'Isolamento multi-escritório (RLS)',
+    ],
+    workflow:
+      'Controle contratos fixos, êxito, horas trabalhadas e despesas reembolsáveis por caso, gerando faturas organizadas e mantendo os dados do escritório isolados com segurança.',
+    capabilities: [
+      'Contratos de honorários com parcelas e recebimentos',
+      'Cronômetro integrado para registro de horas por processo',
+      'Reembolso de custas e despesas vinculadas ao caso',
+      'Auditoria completa e controle de acesso por cargo',
+    ],
+    impactMetric: 'Previsibilidade de honorários e zero custa esquecida',
+    previewTitle: 'Trâmite — Financeiro Jurídico',
+    previewSubtitle: 'Honorários, horas e despesas por caso',
+    previewRows: [
+      { label: 'Contrato Cível · Parcela 03/12', detail: 'Honorários mensais', value: 'R$ 3.500', state: 'Concluído' },
+      { label: 'Apontamento de horas · Caso #42', detail: '4h 20m registradas', value: 'Faturável', state: 'Ativo' },
+      { label: 'Custas recursais lançadas', detail: 'Aguardando aprovação', value: 'R$ 480', state: 'Em análise' },
+    ],
+    previewKpis: [
+      { label: 'Segurança', value: 'RLS Postgres' },
+      { label: 'Auditoria', value: 'Completa' },
+    ],
+  },
+];
+
+export const TRAMITE_PRODUCT: BasesysProduct = {
+  id: 'tramite',
+  slug: 'tramite',
+  indexNumber: '02',
+  name: 'Trâmite',
+  shortName: 'Trâmite',
+  category: 'Jurídico & Controladoria',
+  audience: 'Escritórios de Advocacia e Departamentos Jurídicos',
+  headline: 'O escritório em ordem, no ritmo certo de cada processo.',
+  tagline:
+    'Sistema jurídico completo para prazos em dias úteis, intimações do DJEN/PJe, WhatsApp por setores e honorários.',
+  description:
+    'O Trâmite é um sistema independente da Basesys voltado exclusivamente para a rotina jurídica: controle de prazos, monitoramento de processos no DataJud, intimações no DJEN, atendimento por WhatsApp e gestão financeira do escritório.',
+  heroMetric: '100% Web',
+  heroMetricContext: 'Painel jurídico com banco isolado por Row Level Security',
+  secondaryMetric: 'PJe + DJEN',
+  secondaryMetricContext: 'Leitura automática de publicações e controle de prazos',
+  landingUrlLabel: 'tramite.basesys.com.br',
+  integrations: [
+    'DataJud (CNJ)',
+    'DJEN (Intimações)',
+    'WhatsApp por Setores',
+    'MNI / PJe',
+    'Asaas (Pagamentos)',
+    'Webhooks & API REST',
+  ],
+  securityHighlights: [
+    'Isolamento completo por escritório via PostgreSQL Row Level Security (RLS)',
+    'Perfis de acesso por cargo (Sócio, Advogado, Estagiário, Recepção)',
+    'Trilha de auditoria imutável e backups cifrados',
+  ],
+  corePillars: [
+    {
+      title: 'Controladoria e Prazos sem Falhas',
+      description:
+        'Pauta diária e semanal com calendário forense dos tribunais e alertas antecipados por equipe.',
+    },
+    {
+      title: 'Atendimento Jurídico por Setores',
+      description:
+        'WhatsApp compartilhado com setores configuráveis pelo administrador e triagem automatizada.',
+    },
+    {
+      title: 'Gestão Financeira de Honorários',
+      description:
+        'Contratos, apontamento de horas, custas processuais e faturamento vinculados a cada caso.',
+    },
+  ],
+  modules: TRAMITE_MODULES,
+  caseStudy: {
+    quote:
+      'Antes controlávamos intimações em planilhas e cada advogado respondia clientes no celular pessoal. Com o Trâmite, o escritório inteiro passou a trabalhar na mesma pauta.',
+    before: 'Planilhas de prazos dispersas e atendimentos sem histórico centralizado.',
+    outcome: 'Prazos em dia, triagem organizada por setor e visibilidade real dos honorários.',
+    author: 'Dr. Renan Moraes',
+    role: 'Sócio Administrador',
+    company: 'Moraes & Associados',
+    sector: 'Advocacia & Controladoria',
+  },
+  plans: [
+    {
+      name: 'Trâmite Essencial',
+      audience: 'Para advogados autônomos e pequenos escritórios',
+      billingNote: 'Assinatura mensal · Pix ou Cartão via Asaas',
+      priceLabel: 'R$ 197/mês',
+      highlights: [
+        'Painel de prazos e agenda jurídica',
+        'Monitoramento de processos (DataJud + DJEN)',
+        'Cadastro de clientes, documentos e peças',
+        'Suporte nacional por equipe Basesys',
+      ],
+    },
+    {
+      name: 'Trâmite Escritório',
+      audience: 'Para escritórios com equipes, setores e controladoria',
+      billingNote: 'Assinatura mensal · Pix ou Cartão via Asaas',
+      priceLabel: 'R$ 347/mês',
+      recommended: true,
+      highlights: [
+        'Todos os recursos do plano Essencial',
+        'WhatsApp multi-equipe com setores configuráveis',
+        'Assistente virtual de triagem e resumo de processos',
+        'Financeiro completo: contratos, horas e despesas',
+      ],
+    },
+    {
+      name: 'Trâmite + Sob Medida',
+      audience: 'Para bancas jurídicas com integrações e fluxos exclusivos',
+      billingNote: 'Escopo personalizado com engenharia Basesys',
+      priceLabel: 'Projeto customizado',
+      highlights: [
+        'Integrações via API e webhooks dedicados',
+        'Migração assistida do acervo e cadastros',
+        'Customizações de relatórios e fluxos internos',
+        'Implantação e treinamento dedicados',
+      ],
+    },
+  ],
+};
+
+export const PRODUCTS: BasesysProduct[] = [NEXA_PRODUCT, TRAMITE_PRODUCT];
 
 export interface CustomSoftwareOffering {
   indexNumber: string;
@@ -442,11 +677,12 @@ export interface LeadInterestOption {
 }
 
 export const LEAD_INTEREST_OPTIONS: LeadInterestOption[] = [
-  { value: 'nexa-erp', label: 'NexaERP — Visão Geral do Sistema' },
+  { value: 'nexa-erp', label: 'NexaERP — Visão Geral (Varejo)' },
   { value: 'lojas-varejo', label: 'NexaERP — Lojas e Varejo' },
   { value: 'mercados-padarias', label: 'NexaERP — Mercados e Padarias' },
   { value: 'bares-restaurantes', label: 'NexaERP — Bares e Restaurantes' },
   { value: 'saloes-barbearias', label: 'NexaERP — Salões e Barbearias' },
+  { value: 'tramite', label: 'Trâmite — Gestão Jurídica para Escritórios' },
   { value: 'sob-medida', label: 'Sistema Sob Medida (Projeto Exclusivo)' },
 ];
 
