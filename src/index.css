@@ -9,6 +9,13 @@
   --color-obsidian-900: #11172B;
   --color-obsidian-800: #161E35;
   --color-brand-accent: #F36319;
+  --color-background: #ffffff;
+  --color-foreground: #0f172a;
+  --color-card: #ffffff;
+  --color-card-foreground: #0f172a;
+  --color-muted: #f1f5f9;
+  --color-muted-foreground: #64748b;
+  --color-border: #e2e8f0;
 }
 
 @layer base {

@@ -165,6 +165,10 @@ export default function App() {
     ? PRODUCTS.find((p) => p.slug === activeProductSlug) ?? null
     : null;
 
+  if (adminOpen) {
+    return <AdminPortal onBackHome={() => navigateHome()} />;
+  }
+
   return (
     <MotionConfig reducedMotion="never">
       <div className="flex min-h-screen flex-col bg-[#F8FAFC] text-slate-900 transition-colors duration-200 dark:bg-[#0B0F1D] dark:text-slate-100">
