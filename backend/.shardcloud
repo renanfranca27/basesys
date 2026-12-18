@@ -1,0 +1,6 @@
+DISPLAY_NAME=basesys-api
+MAIN=server.js
+MEMORY=512
+VERSION=recommended
+CUSTOM_COMMAND=npm start
+SUBDOMAIN=basesys-api
