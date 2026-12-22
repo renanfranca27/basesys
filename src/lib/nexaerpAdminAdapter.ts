@@ -1,4 +1,4 @@
-import { BASESYS_BACKEND_URL, basesysApi, getAdminToken, getNexaToken } from '../services/basesysApi';
+import { BASESYS_BACKEND_URL, basesysApi, getAdminToken } from '../services/basesysApi';
 
 export type AdminPlataformaNivel = 'superadmin' | 'admin' | 'suporte' | 'financeiro';
 
@@ -259,9 +259,18 @@ async function basesysReq<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
-async function nexaReq<T>(path: string, init: RequestInit = {}): Promise<T> {
+function qs(params?: Record<string, any>) {
+  if (!params) return '';
+  const s = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') s.set(k, String(v));
+  }
+  const str = s.toString();
+  return str ? `?${str}` : '';
+}
+
+async function nexaV2Req<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getAdminToken();
-  const nexaToken = getNexaToken();
   const headers = new Headers(init.headers);
   if (!headers.has('Content-Type') && init.body && typeof init.body === 'string') {
     headers.set('Content-Type', 'application/json');
@@ -269,11 +278,8 @@ async function nexaReq<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
-  if (nexaToken && !headers.has('X-Nexa-Token')) {
-    headers.set('X-Nexa-Token', nexaToken);
-  }
   const clean = path.startsWith('/api/') ? path.slice(4) : path;
-  const res = await fetch(`${BASESYS_BACKEND_URL}/api/basesys-admin/nexaerp${clean}`, {
+  const res = await fetch(`${BASESYS_BACKEND_URL}/api/basesys-admin/nexaerp-v2${clean}`, {
     ...init,
     headers,
   });
@@ -289,39 +295,161 @@ async function nexaReq<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
-function qs(params?: Record<string, any>) {
-  if (!params) return '';
-  const s = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) {
-    if (v !== undefined && v !== null && v !== '') s.set(k, String(v));
-  }
-  const str = s.toString();
-  return str ? `?${str}` : '';
+function mapPlanoCentralToV2(p: any): PlanoAdminV2 {
+  const slugs: string[] = Array.isArray(p?.modulos_slugs) ? p.modulos_slugs : [];
+  return {
+    id: p.id,
+    codigo: p.codigo,
+    nome: p.nome,
+    descricao: p.descricao ?? null,
+    valor_mensal: Number(p.valor_mensal ?? 0),
+    preco_mensal: Number(p.valor_mensal ?? 0),
+    valor_anual: p.valor_anual !== null && p.valor_anual !== undefined ? Number(p.valor_anual) : null,
+    preco_anual: p.valor_anual !== null && p.valor_anual !== undefined ? Number(p.valor_anual) : null,
+    max_usuarios: p.max_usuarios ?? null,
+    destaque: Boolean(p.destaque),
+    ativo: p.ativo !== false,
+    ordem: p.ordem ?? 0,
+    recursos: p.recursos ?? null,
+    limites: p.limites ?? {},
+    modulos: slugs,
+    plano_modulo: slugs.map((slug) => ({ modulo_id: slug, modulo: { id: slug, nome: slug, slug } })),
+  };
+}
+
+function mapFaturaStatusCentralToV2(statusRaw?: string | null): { id: number; codigo: StatusFaturaCodigoV2; nome: string } {
+  const s = String(statusRaw || '').trim().toLowerCase();
+  if (s === 'pago' || s === 'paga') return { id: 2, codigo: 'paga', nome: 'Paga' };
+  if (s === 'vencida' || s === 'vencido') return { id: 3, codigo: 'vencida', nome: 'Vencida' };
+  if (s === 'cancelada' || s === 'cancelado') return { id: 4, codigo: 'cancelada', nome: 'Cancelada' };
+  if (s === 'estornada' || s === 'estornado') return { id: 5, codigo: 'estornada', nome: 'Estornada' };
+  return { id: 1, codigo: 'aberta', nome: 'Em Aberto' };
+}
+
+function mapMetodoCentralToV2(metodoRaw?: string | null): { id: number; nome: string } {
+  const m = String(metodoRaw || '').trim().toLowerCase();
+  if (m === 'cartao' || m === 'credit_card') return { id: 2, nome: 'Cartão de Crédito' };
+  if (m === 'boleto') return { id: 4, nome: 'Boleto' };
+  return { id: 1, nome: 'PIX' };
+}
+
+export function mapFaturaCentralToV2(f: any): FaturaAdminV2 {
+  const st = mapFaturaStatusCentralToV2(f?.status);
+  const nomeEmpresa = String(f?.cliente_nome || f?.empresa_nome || f?.cliente_externo_id || 'Cliente BaseSys');
+  const valorNum = Number(f?.valor ?? f?.valor_total ?? 0);
+  const vencIso = f?.vencimento ? String(f.vencimento).slice(0, 10) : (f?.data_vencimento ? String(f.data_vencimento).slice(0, 10) : null);
+  const numero = f?.numero_fatura || `BS-${String(f?.id || '').slice(0, 8).toUpperCase()}`;
+  const planoNome = f?.plano_nome || f?.descricao || 'Assinatura';
+  return {
+    ...f,
+    id: String(f?.id || ''),
+    empresa_id: String(f?.cliente_externo_id || f?.empresa_id || f?.id || ''),
+    empresa_nome: nomeEmpresa,
+    empresa: {
+      id: String(f?.cliente_externo_id || f?.empresa_id || ''),
+      razao_social: nomeEmpresa,
+      cnpj: f?.cliente_documento || '—',
+      email: f?.cliente_email || '',
+    },
+    numero_fatura: numero,
+    assinatura: {
+      id: f?.assinatura_id || null,
+      ciclo_cobranca: f?.ciclo_cobranca || null,
+      plano: { nome: planoNome },
+    },
+    valor: valorNum,
+    valor_total: valorNum,
+    status: st.codigo,
+    status_codigo: st.codigo,
+    status_fatura_id: st.id,
+    status_fatura: st,
+    vencimento: vencIso,
+    data_vencimento: vencIso,
+    pago_em: f?.pago_em || null,
+    forma_pagamento: mapMetodoCentralToV2(f?.metodo).nome,
+    criado_em: f?.criado_em || null,
+    created_at: f?.criado_em || null,
+  };
+}
+
+export function mapPagamentoCentralToV2(f: any): PagamentoAdminV2 {
+  const stRaw = String(f?.status || '').trim().toLowerCase();
+  const isRefund = stRaw === 'cancelada' || stRaw === 'estornada';
+  const pgStatus = isRefund
+    ? { id: 7, codigo: 'estornado', nome: 'Estornado' }
+    : { id: 3, codigo: 'aprovado', nome: 'Aprovado' };
+  const forma = mapMetodoCentralToV2(f?.metodo);
+  const nomeEmpresa = String(f?.cliente_nome || f?.empresa_nome || f?.cliente_externo_id || 'Cliente BaseSys');
+  const valorNum = Number(f?.valor ?? f?.valor_pago ?? 0);
+  const numero = f?.numero_fatura || `BS-${String(f?.id || '').slice(0, 8).toUpperCase()}`;
+  return {
+    ...f,
+    id: String(f?.id || ''),
+    fatura_id: String(f?.id || ''),
+    empresa_id: String(f?.cliente_externo_id || f?.empresa_id || ''),
+    empresa_nome: nomeEmpresa,
+    empresa: {
+      id: String(f?.cliente_externo_id || f?.empresa_id || ''),
+      razao_social: nomeEmpresa,
+      cnpj: f?.cliente_documento || '—',
+    },
+    fatura: {
+      id: String(f?.id || ''),
+      numero_fatura: numero,
+    },
+    forma_pagamento_id: forma.id,
+    forma_pagamento: forma,
+    payment_id: f?.asaas_payment_id || numero,
+    valor: valorNum,
+    valor_pago: valorNum,
+    metodo: forma.nome,
+    status: pgStatus.codigo,
+    status_pagamento_id: pgStatus.id,
+    status_pagamento: pgStatus,
+    pago_em: f?.pago_em || null,
+    criado_em: f?.pago_em || f?.criado_em || null,
+  };
+}
+
+function makeIdemKey(prefix: string) {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 export const api = {
   admin: {
-    stats: () => nexaReq<AdminStatsV2>('/admin/stats'),
-    listarUsuariosEmpresa: (empresaId: string) =>
-      nexaReq<any[]>(`/admin/empresas/${encodeURIComponent(empresaId)}/usuarios`),
-    reenviarAcessoUsuario: (usuarioId: string) =>
-      nexaReq<any>(`/admin/usuarios/${encodeURIComponent(usuarioId)}/reenviar-acesso`, { method: 'POST' }),
+    stats: () => basesysApi.getStatsCentral() as Promise<AdminStatsV2>,
+    listarUsuariosEmpresa: async (empresaId: string) => {
+      const res = await nexaV2Req<{ empresa_id?: string; usuarios?: any[] } | any[]>(
+        `/empresas/${encodeURIComponent(empresaId)}/usuarios`,
+      );
+      if (Array.isArray(res)) return res;
+      return Array.isArray(res?.usuarios) ? res.usuarios : [];
+    },
+    reenviarAcessoUsuario: (usuarioId: string, empresaId?: string) =>
+      nexaV2Req<any>(`/usuarios/${encodeURIComponent(usuarioId)}/reenviar-acesso`, {
+        method: 'POST',
+        body: JSON.stringify(empresaId ? { empresaId } : {}),
+        headers: { 'x-idempotency-key': makeIdemKey('bs-reenv') },
+      }),
     reprocessarAtivacaoEmpresa: (empresaId: string) =>
-      nexaReq<any>(`/admin/empresas/${encodeURIComponent(empresaId)}/reprocessar-ativacao`, { method: 'POST' }),
+      basesysApi.aplicarStatusEmpresaNexa(
+        empresaId,
+        { status: 'ativa', motivo: 'Reprocessamento de ativação pelo painel BaseSys', origemDecisao: 'basesys_admin' },
+        makeIdemKey('bs-reat'),
+      ),
     executarRotinaFinanceira: () =>
-      nexaReq<any>('/admin/financeiro/executar-rotina', { method: 'POST' }),
+      basesysReq<any>('/financeiro/executar-rotina', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }),
     getConfiguracoes: async (): Promise<AdminConfiguracoesV2> => {
-      const [central, nexa] = await Promise.allSettled([
-        basesysReq<{ configuracoes: Record<string, any> }>('/configuracoes'),
-        nexaReq<AdminConfiguracoesV2>('/admin/configuracoes'),
-      ]);
-      const base = nexa.status === 'fulfilled' && nexa.value ? nexa.value : ({} as AdminConfiguracoesV2);
-      const cfg = central.status === 'fulfilled' ? central.value?.configuracoes || {} : {};
+      const central = await basesysReq<{ configuracoes: Record<string, any> }>('/configuracoes');
+      const cfg = central?.configuracoes || {};
       return {
-        ...base,
         ...(cfg.geral ? { geral: cfg.geral } : {}),
         ...(cfg.financeiro ? { financeiro: cfg.financeiro } : {}),
         ...(cfg.integracoes ? { integracoes: cfg.integracoes } : {}),
+        ...(cfg.segmentos ? { segmentos: cfg.segmentos } : {}),
       } as AdminConfiguracoesV2;
     },
     salvarConfiguracoes: async (body: SaveAdminConfiguracoesRequestV2) => {
@@ -329,10 +457,7 @@ export const api = {
         method: 'PUT',
         body: JSON.stringify(body),
       });
-      return nexaReq<{ success: boolean; message: string }>('/admin/configuracoes', {
-        method: 'PUT',
-        body: JSON.stringify(body),
-      }).catch(() => ({ success: true, message: 'Configurações salvas na BaseSys.' }));
+      return { success: true, message: 'Configurações salvas na BaseSys.' };
     },
     testarGateway: (body: Record<string, any>) =>
       basesysApi.validarAsaasCredenciais({
@@ -341,18 +466,71 @@ export const api = {
       }),
   },
   empresas: {
-    list: (params?: Record<string, any>) => nexaReq<any>(`/empresas${qs(params)}`),
-    get: (id: string) => nexaReq<any>(`/empresas/${encodeURIComponent(id)}`),
-    update: (id: string, body: UpdateEmpresaRequestV2) =>
-      nexaReq<any>(`/empresas/${encodeURIComponent(id)}`, {
-        method: 'PATCH',
-        body: JSON.stringify(body),
-      }),
-    delete: (id: string) => nexaReq<any>(`/empresas/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    list: (params?: Record<string, any>) => nexaV2Req<any>(`/empresas${qs(params)}`),
+    get: (id: string) => nexaV2Req<any>(`/empresas/${encodeURIComponent(id)}`),
+    update: async (id: string, body: UpdateEmpresaRequestV2) => {
+      const { status, status_codigo, statusDetalhado, motivo, ...cadastro } = body || {};
+      const statusNovo = status ?? status_codigo;
+      let lastRes: any = null;
+      if (Object.keys(cadastro).length > 0) {
+        lastRes = await nexaV2Req<any>(`/empresas/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(cadastro),
+          headers: { 'x-idempotency-key': makeIdemKey('bs-cad') },
+        });
+      }
+      if (statusNovo) {
+        lastRes = await basesysApi.aplicarStatusEmpresaNexa(
+          id,
+          {
+            status: String(statusNovo),
+            motivo: String(motivo || statusDetalhado || `Alteração para ${statusNovo} via BaseSys`),
+            origemDecisao: 'basesys_admin',
+          },
+          makeIdemKey('bs-st'),
+        );
+      }
+      return lastRes;
+    },
+    delete: (id: string) =>
+      basesysApi.aplicarStatusEmpresaNexa(
+        id,
+        { status: 'cancelada', motivo: 'Desativação administrativa via BaseSys Central', origemDecisao: 'basesys_admin' },
+        makeIdemKey('bs-canc'),
+      ),
   },
   faturas: {
-    listarTodasAdmin: (params?: Record<string, any>) => nexaReq<any>(`/faturas${qs(params)}`),
-    obter: (id: string) => nexaReq<FaturaDetalheAdminV2>(`/faturas/${encodeURIComponent(id)}`),
+    listarTodasAdmin: async (params?: Record<string, any>) => {
+      const res = await basesysReq<{ faturas: any[] }>('/faturas');
+      let rows = (Array.isArray(res?.faturas) ? res.faturas : []).map(mapFaturaCentralToV2);
+      if (params?.statusFaturaId !== undefined && params?.statusFaturaId !== '') {
+        const targetId = Number(params.statusFaturaId);
+        if (Number.isFinite(targetId) && targetId > 0) {
+          rows = rows.filter((f) => Number(f.status_fatura_id) === targetId);
+        }
+      }
+      if (params?.status) {
+        const s = String(params.status).trim().toLowerCase();
+        rows = rows.filter((f) => {
+          const c = String(f.status_fatura?.codigo || f.status || '').toLowerCase();
+          return c === s || (s === 'pago' && c === 'paga') || (s === 'pendente' && c === 'aberta');
+        });
+      }
+      const total = rows.length;
+      const limit = Math.max(1, Number(params?.limit || total || 20));
+      const page = Math.max(1, Number(params?.page || 1));
+      const totalPages = Math.max(1, Math.ceil(total / limit));
+      const safePage = Math.min(page, totalPages);
+      const offset = (safePage - 1) * limit;
+      const paged = rows.slice(offset, offset + limit);
+      return { data: paged, faturas: paged, total, page: safePage, totalPages };
+    },
+    obter: async (id: string) => {
+      const res = await basesysReq<{ faturas: any[] }>('/faturas');
+      const found = (res?.faturas || []).find((f) => String(f.id) === String(id));
+      if (!found) throw new Error('Fatura não encontrada na BaseSys.');
+      return mapFaturaCentralToV2(found) as FaturaDetalheAdminV2;
+    },
     emitir: async (body: Record<string, any>) => {
       const central = await basesysReq<{ fatura: any }>('/faturas', {
         method: 'POST',
@@ -365,103 +543,183 @@ export const api = {
           descricao: body.descricao || body.observacao || null,
         }),
       });
-      if (body.empresaId || body.empresa_id) {
-        await nexaReq<any>('/faturas', { method: 'POST', body: JSON.stringify(body) }).catch(() => null);
-      }
-      return central.fatura;
+      return mapFaturaCentralToV2(central.fatura);
     },
-    cancelar: async (id: string, body?: string | Record<string, any>) => {
-      await basesysReq(`/faturas/${encodeURIComponent(id)}`, {
+    cancelar: async (id: string, _body?: string | Record<string, any>) =>
+      basesysReq<any>(`/faturas/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         body: JSON.stringify({ status: 'cancelada' }),
-      }).catch(() => null);
-      return nexaReq<any>(`/faturas/${encodeURIComponent(id)}/cancelar`, {
-        method: 'PATCH',
-        body: body ? JSON.stringify(typeof body === 'string' ? { motivo: body } : body) : undefined,
-      }).catch(() => ({ ok: true }));
-    },
+      }),
   },
   pagamentos: {
-    list: (params?: Record<string, any>) => nexaReq<any>(`/pagamentos${qs(params)}`),
+    list: async (params?: Record<string, any>) => {
+      const res = await basesysReq<{ faturas: any[] }>('/faturas');
+      let rows = (Array.isArray(res?.faturas) ? res.faturas : [])
+        .filter((f) => {
+          const st = String(f.status || '').toLowerCase();
+          return st === 'pago' || st === 'paga' || Boolean(f.pago_em);
+        })
+        .map(mapPagamentoCentralToV2);
+      if (params?.status && String(params.status).toLowerCase() !== 'todos') {
+        const s = String(params.status).toLowerCase();
+        rows = rows.filter((p) => String(p.status_pagamento?.codigo || p.status || '').toLowerCase() === s);
+      }
+      const total = rows.length;
+      const limit = Math.max(1, Number(params?.limit || total || 20));
+      const page = Math.max(1, Number(params?.page || 1));
+      const totalPages = Math.max(1, Math.ceil(total / limit));
+      const safePage = Math.min(page, totalPages);
+      const offset = (safePage - 1) * limit;
+      return { data: rows.slice(offset, offset + limit), total, page: safePage, totalPages };
+    },
     reconciliar: (id?: string, body?: Record<string, any>) =>
-      nexaReq<any>(id ? `/pagamentos/${encodeURIComponent(id)}/reconciliar` : '/pagamentos/reconciliar', {
-        method: 'POST',
-        body: body ? JSON.stringify(body) : undefined,
-      }),
+      id
+        ? basesysReq<any>(`/faturas/${encodeURIComponent(id)}/conciliar`, {
+            method: 'POST',
+            body: JSON.stringify(body || {}),
+          })
+        : Promise.resolve({ ok: true, message: 'Selecione uma fatura para conciliação autenticada na BaseSys.' }),
     estornar: (id: string, body?: string | Record<string, any>) =>
-      nexaReq<any>(`/pagamentos/${encodeURIComponent(id)}/estornar`, {
-        method: 'POST',
-        body: body ? JSON.stringify(typeof body === 'string' ? { motivo: body } : body) : undefined,
+      basesysReq<any>(`/faturas/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status: 'cancelada',
+          ...(body ? { motivo: typeof body === 'string' ? body : body.motivo } : {}),
+        }),
       }),
   },
   assinaturas: {
-    listarPorEmpresaAdmin: (empresaId: string) =>
-      nexaReq<any>(`/assinaturas/admin/empresa/${encodeURIComponent(empresaId)}`),
-    adicionarModuloAdmin: (assinaturaId: string, body: Record<string, any>) =>
-      nexaReq<any>(`/assinaturas/${encodeURIComponent(assinaturaId)}/modulos`, {
-        method: 'POST',
-        body: JSON.stringify(body),
-      }),
-    cancelarAdmin: (assinaturaId: string, body?: string | Record<string, any>) =>
-      nexaReq<any>(`/assinaturas/${encodeURIComponent(assinaturaId)}/cancelar`, {
-        method: 'POST',
-        body: body ? JSON.stringify(typeof body === 'string' ? { motivo: body } : body) : undefined,
-      }),
+    listarPorEmpresaAdmin: async (empresaId: string) => {
+      const res = await basesysReq<{ assinaturas: any[] }>(
+        `/assinaturas?sistema=nexaerp&cliente_externo_id=${encodeURIComponent(empresaId)}`,
+      );
+      return { assinaturas: res?.assinaturas || [] };
+    },
+    adicionarModuloAdmin: async (assinaturaId: string, body: Record<string, any>) => {
+      const slug = String(body.moduloSlug || body.slug || body.moduloId || '').trim().toLowerCase();
+      if (!slug) throw new Error('Informe o slug do módulo para projetar na assinatura.');
+      if (body.empresaId) {
+        const res = await basesysApi.aplicarEntitlementsEmpresaNexa(
+          String(body.empresaId),
+          { modulosSlugs: [slug] },
+          makeIdemKey('bs-mod'),
+        );
+        return { ...res, modulo: { nome: slug, slug } };
+      }
+      const res = await basesysApi.updateAssinatura(
+        assinaturaId,
+        { modulos_slugs: [slug] },
+        makeIdemKey('bs-mod'),
+      );
+      return { ...res, modulo: { nome: slug, slug } };
+    },
+    cancelarAdmin: async (assinaturaId: string, body?: string | Record<string, any>) => {
+      const motivo =
+        typeof body === 'string' ? body : body?.motivo || 'Cancelamento administrativo pelo painel BaseSys';
+      return basesysApi.updateAssinatura(
+        assinaturaId,
+        { status: 'cancelada', motivo },
+        makeIdemKey('bs-ass-canc'),
+      );
+    },
   },
   planos: {
-    listAdmin: () => nexaReq<PlanoAdminV2[]>('/planos/admin/todos'),
+    listAdmin: async (): Promise<PlanoAdminV2[]> => {
+      const res = await basesysReq<{ planos: any[] }>('/planos?sistema=nexaerp');
+      return (res?.planos || []).map(mapPlanoCentralToV2);
+    },
     create: async (body: Record<string, any>) => {
-      await basesysReq('/planos', {
+      const slugCode =
+        body.codigo ||
+        String(body.nome || 'plano')
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_|_$/g, '');
+      const res = await basesysReq<{ plano: any }>('/planos', {
         method: 'POST',
         body: JSON.stringify({
           sistema: body.sistema || 'nexaerp',
-          codigo: body.codigo,
+          codigo: slugCode,
           nome: body.nome,
           descricao: body.descricao || null,
           valor_mensal: Number(body.precoMensal ?? body.valor_mensal ?? 0),
           valor_anual: body.precoAnual != null ? Number(body.precoAnual) : null,
           destaque: Boolean(body.destaque),
           ativo: body.ativo !== false,
+          max_usuarios: body.maxUsuarios ?? null,
+          recursos: body.recursos ?? null,
+          modulos_slugs: Array.isArray(body.moduloIds) ? body.moduloIds : Array.isArray(body.modulos_slugs) ? body.modulos_slugs : [],
         }),
       });
-      return nexaReq<PlanoAdminV2>('/planos', { method: 'POST', body: JSON.stringify(body) });
+      return mapPlanoCentralToV2(res.plano);
     },
     update: async (id: string, body: Record<string, any>) => {
-      await basesysReq(`/planos/${encodeURIComponent(id)}`, {
+      const payload: Record<string, any> = {};
+      if (body.nome !== undefined) payload.nome = body.nome;
+      if (body.descricao !== undefined) payload.descricao = body.descricao;
+      if (body.precoMensal !== undefined || body.valor_mensal !== undefined) {
+        payload.valor_mensal = Number(body.precoMensal ?? body.valor_mensal);
+      }
+      if (body.precoAnual !== undefined || body.valor_anual !== undefined) {
+        payload.valor_anual = body.precoAnual !== null ? Number(body.precoAnual ?? body.valor_anual) : null;
+      }
+      if (body.destaque !== undefined) payload.destaque = Boolean(body.destaque);
+      if (body.ativo !== undefined) payload.ativo = Boolean(body.ativo);
+      if (body.maxUsuarios !== undefined) payload.max_usuarios = body.maxUsuarios;
+      if (body.recursos !== undefined) payload.recursos = body.recursos;
+      const res = await basesysReq<{ plano: any }>(`/planos/${encodeURIComponent(id)}`, {
         method: 'PATCH',
-        body: JSON.stringify(body),
-      }).catch(() => null);
-      return nexaReq<PlanoAdminV2>(`/planos/${encodeURIComponent(id)}`, {
-        method: 'PATCH',
-        body: JSON.stringify(body),
+        body: JSON.stringify(payload),
       });
+      return mapPlanoCentralToV2(res.plano);
     },
-    delete: async (id: string) => {
-      await basesysReq(`/planos/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => null);
-      return nexaReq<any>(`/planos/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    },
+    delete: (id: string) => basesysReq<any>(`/planos/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     atualizarModulos: (id: string, body: Record<string, any>) =>
-      nexaReq<any>(`/planos/${encodeURIComponent(id)}/modulos`, {
-        method: 'PUT',
-        body: JSON.stringify(body),
+      basesysReq<any>(`/planos/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          modulos_slugs: Array.isArray(body.moduloIds) ? body.moduloIds : Array.isArray(body.modulos_slugs) ? body.modulos_slugs : [],
+        }),
       }),
   },
   modelos: {
-    listarCatalogo: () => nexaReq<any[]>('/modelos/catalogo'),
+    listarCatalogo: async () => {
+      const res = await basesysApi.getModulosCatalogo();
+      return res?.modulos || [];
+    },
   },
   mail: {
-    listarFila: (params?: Record<string, any>) => nexaReq<any>(`/mail/queue${qs(params)}`),
-    processarFila: () => nexaReq<any>('/mail/queue/process', { method: 'POST' }),
-    reenviarJob: (jobId: string) =>
-      nexaReq<any>(`/mail/queue/retry/${encodeURIComponent(jobId)}`, { method: 'POST' }),
+    listarFila: (params?: Record<string, any>) => nexaV2Req<any>(`/mail/queue${qs(params)}`),
+    processarFila: () =>
+      nexaV2Req<any>('/mail/queue/process', {
+        method: 'POST',
+        body: JSON.stringify({}),
+        headers: { 'x-idempotency-key': makeIdemKey('bs-mail-p') },
+      }),
+    reenviarJob: (jobId: string, empresaId?: string) =>
+      nexaV2Req<any>(`/mail/queue/retry/${encodeURIComponent(jobId)}`, {
+        method: 'POST',
+        body: JSON.stringify(empresaId ? { empresaId } : {}),
+        headers: { 'x-idempotency-key': makeIdemKey('bs-mail-r') },
+      }),
     enviarCobranca: (empresaId: string) =>
-      nexaReq<any>(`/mail/enviar-cobranca/${encodeURIComponent(empresaId)}`, { method: 'POST' }),
+      nexaV2Req<any>(`/empresas/${encodeURIComponent(empresaId)}/notificar-cobranca`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+        headers: { 'x-idempotency-key': makeIdemKey('bs-cob') },
+      }),
   },
   pedidos: {
-    listarAdmin: (params?: Record<string, any>) => nexaReq<any>(`/pedidos/admin${qs(params)}`),
-    listarTodosAdmin: (params?: Record<string, any>) => nexaReq<any>(`/pedidos/admin${qs(params)}`),
+    listarAdmin: (params?: Record<string, any>) => nexaV2Req<any>(`/pedidos${qs(params)}`),
+    listarTodosAdmin: (params?: Record<string, any>) => nexaV2Req<any>(`/pedidos${qs(params)}`),
     cancelarAdmin: (sessionId: string) =>
-      nexaReq<any>(`/pedidos/session/${encodeURIComponent(sessionId)}/cancelar`, { method: 'PATCH' }),
+      nexaV2Req<any>(`/pedidos/${encodeURIComponent(sessionId)}/cancelar`, {
+        method: 'PATCH',
+        body: JSON.stringify({}),
+        headers: { 'x-idempotency-key': makeIdemKey('bs-ped-canc') },
+      }),
   },
   auth: {
     me: async (): Promise<PlatformAdminUser> => {
@@ -477,11 +735,12 @@ export const api = {
       };
     },
     register: (body: Record<string, any>) =>
-      nexaReq<any>('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
-    regularizarAcessoAdmin: (usuarioId: string, body: Record<string, any>) =>
-      nexaReq<any>(`/auth/admin/usuarios/${encodeURIComponent(usuarioId)}/regularizar-acesso`, {
+      basesysApi.provisionarEmpresaNexa(body, makeIdemKey('bs-prov')),
+    regularizarAcessoAdmin: (usuarioId: string, body: Record<string, any>, empresaId?: string) =>
+      nexaV2Req<any>(`/usuarios/${encodeURIComponent(usuarioId)}/regularizar-acesso`, {
         method: 'POST',
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, ...(empresaId ? { empresaId } : {}) }),
+        headers: { 'x-idempotency-key': makeIdemKey('bs-regul') },
       }),
   },
 };

@@ -36,18 +36,17 @@ export const getAdminCapabilities = (
   const isCoreAdmin = nivel === 'superadmin' || nivel === 'admin';
   const isSuporte = nivel === 'suporte';
   const isFinanceiro = nivel === 'financeiro';
-  const isAnyAdmin = isCoreAdmin || isSuporte || isFinanceiro;
 
   return {
-    canCreateEmpresa: isCoreAdmin,
+    canCreateEmpresa: isSuper,
     canManageEmpresas: isCoreAdmin,
-    canManagePlanos: isCoreAdmin,
+    canManagePlanos: isSuper,
     canManageConfiguracoes: isCoreAdmin,
-    canManageAssinaturas: isCoreAdmin,
+    canManageAssinaturas: isSuper,
     canReenviarAcesso: isCoreAdmin || isSuporte,
     canRegularizarAcessoEmergencial: isSuper,
     canOperateFinanceiro: isCoreAdmin || isFinanceiro,
-    canOperateFilaEmail: isAnyAdmin,
+    canOperateFilaEmail: isCoreAdmin || isSuporte,
   };
 };
 

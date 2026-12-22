@@ -339,4 +339,35 @@ describe('Cloudflare Worker — Integração BaseSys → Telegram', () => {
     assert.equal(r3.status, 429);
     assert.ok(r3.headers.get('Retry-After'));
   });
+
+  it('9. aceita interestKey "tramite" e formata solução corretamente no Telegram', async () => {
+    let sentText = '';
+    const mockFetch: typeof fetch = async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body)) as { text: string };
+      sentText = parsed.text;
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 202 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const request = createPostRequest(
+      createValidPayload({
+        interestKey: 'tramite',
+        company: 'Moraes & Associados',
+      }),
+      { idempotencyKey: 'lead-tramite-001' }
+    );
+
+    const response = await handleRequest(request, createBaseEnv(), {
+      fetchImpl: mockFetch,
+      now: () => FIXED_NOW_MS,
+    });
+
+    assert.equal(response.status, 200);
+    const data = (await response.json()) as { ok: boolean };
+    assert.equal(data.ok, true);
+    assert.match(sentText, /- <b>Solução desejada:<\/b> Trâmite — Gestão Jurídica para Escritórios/);
+    assert.match(sentText, /- <b>Empresa:<\/b> Moraes &amp; Associados/);
+  });
 });

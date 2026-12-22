@@ -38,9 +38,11 @@ import {
 import { getUser, isPlatformAdmin, type AdminPlataformaNivel } from "../../lib/nexaerpAdminAdapter";
 import {
   basesysApi,
+  tramiteApi,
   type AuditoriaItem,
   type ClienteCentral,
   type ClienteVinculo,
+  type PlanoCentral,
 } from "../../services/basesysApi";
 
 import {
@@ -69,6 +71,8 @@ type Empresa = EmpresaAdmin & {
   centralId?: string;
   vinculos?: ClienteVinculo[];
   nexaEmpresaId?: string;
+  syncEstado?: string | null;
+  syncErro?: string | null;
 };
 
 type ModalType =
@@ -292,6 +296,16 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
     auditoria: AuditoriaItem[];
   } | null>(null);
   const [loadingCentral, setLoadingCentral] = useState(false);
+  const [mostrarFormTramite, setMostrarFormTramite] = useState(false);
+  const [planosTramite, setPlanosTramite] = useState<PlanoCentral[]>([]);
+  const [formTramite, setFormTramite] = useState({
+    escritorio: "",
+    responsavel: "",
+    email: "",
+    planoCodigo: "",
+    cicloCobranca: "mensal" as "mensal" | "anual",
+  });
+  const [msgTramiteOk, setMsgTramiteOk] = useState<string | null>(null);
 
   useEffect(() => {
     if (!searchTerm) {
@@ -376,62 +390,129 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
 
         centralRows.forEach((c: ClienteCentral, idx: number) => {
           const vinculos = Array.isArray(c.vinculos) ? c.vinculos : [];
-          const nexaVinc = vinculos.find((v) => String(v.sistema).toLowerCase() === "nexaerp");
-          const nexaMatch = nexaVinc ? nexaById.get(String(nexaVinc.externo_id)) : undefined;
-          if (nexaMatch) nexaConsumidos.add(String(nexaMatch.id));
-
-          if (segmento !== "todos" && (!nexaMatch || nexaMatch.segmentoCodigo !== segmento)) {
-            return;
-          }
-
+          const nexaVinculos = vinculos.filter((v) => String(v.sistema).toLowerCase() === "nexaerp");
+          const tramiteVinculos = vinculos.filter((v) => String(v.sistema).toLowerCase() === "tramite");
           const cores = ["bg-blue-600", "bg-indigo-600", "bg-emerald-600", "bg-amber-600", "bg-purple-600"];
           const statusCentral = c.ativo ? "ativa" : "suspensa";
 
-          unificados.push({
-            ...(nexaMatch || {
-              id: c.id,
-              nome: c.nome,
-              nomeFantasia: c.razao_social ?? null,
-              cnpj: c.documento || "—",
-              plano:
-                vinculos.length > 0
+          if (nexaVinculos.length > 0 && produto !== "tramite") {
+            // Cardinalidade 1:N: exibir todas as empresas NexaERP vinculadas ao mesmo cliente central
+            nexaVinculos.forEach((nexaVinc) => {
+              const nexaMatch = nexaById.get(String(nexaVinc.externo_id));
+              if (nexaMatch) nexaConsumidos.add(String(nexaMatch.id));
+              if (segmento !== "todos" && (!nexaMatch || nexaMatch.segmentoCodigo !== segmento)) {
+                return;
+              }
+              unificados.push({
+                ...(nexaMatch || {
+                  id: String(nexaVinc.externo_id),
+                  nome: nexaVinc.externo_nome || c.nome,
+                  nomeFantasia: c.razao_social ?? null,
+                  cnpj: c.documento || "—",
+                  plano: `NEXAERP #${nexaVinc.externo_id}`,
+                  planoId: null,
+                  planoCodigo: null,
+                  cicloCobranca: null,
+                  segmentoCodigo: "mercados",
+                  segmentoNome: "NexaERP",
+                  responsavel: c.nome,
+                  responsavelCpf: "",
+                  responsavelEmail: c.email || "",
+                  email: c.email || "",
+                  status: nexaVinc.status === "ativo" ? "ativa" : "suspensa",
+                  statusNome: nexaVinc.status === "ativo" ? "Ativa" : "Suspensa",
+                  statusDetalhado: null,
+                  dataCobranca: "—",
+                  proximaCobrancaIso: null,
+                  valor: "—",
+                  valorMensalNum: 0,
+                  valorContratadoNum: 0,
+                  assinaturaAtualId: null,
+                  assinaturaVigente: false,
+                  assinaturaStatus: null,
+                  licencaCodigo: null,
+                  licencaExpiraEm: null,
+                  cor: cores[idx % cores.length],
+                  createdAt: nexaVinc.criado_em || c.criado_em || "",
+                  acessos: vinculos.length,
+                  totalUsuarios: 0,
+                  ultimoPagamento: null,
+                }),
+                id: nexaMatch ? nexaMatch.id : String(nexaVinc.externo_id),
+                centralId: c.id,
+                vinculos,
+                nexaEmpresaId: nexaMatch ? nexaMatch.id : String(nexaVinc.externo_id),
+                syncEstado: nexaVinc.sync_estado ?? null,
+                syncErro: nexaVinc.sync_erro ?? null,
+              });
+            });
+            return;
+          }
+
+          if (segmento !== "todos") {
+            return;
+          }
+
+          const firstTramite = tramiteVinculos[0];
+          const syncPendente = vinculos.find((v) => v.sync_estado && v.sync_estado !== "sincronizado");
+          const syncConsolidado = syncPendente
+            ? syncPendente.sync_estado ?? null
+            : vinculos.find((v) => v.sync_estado)?.sync_estado ?? null;
+          const planoLabelCentral =
+            tramiteVinculos.length > 1
+              ? `${tramiteVinculos.length} escritórios Trâmite`
+              : firstTramite?.plano_nome
+                ? `${firstTramite.plano_nome} (#${firstTramite.externo_id})`
+                : vinculos.length > 0
                   ? vinculos.map((v) => `${v.sistema.toUpperCase()} #${v.externo_id}`).join(" · ")
-                  : "Sem vínculo",
-              planoId: null,
-              planoCodigo: null,
-              cicloCobranca: null,
-              segmentoCodigo: vinculos.some((v) => v.sistema === "tramite") ? "juridico" : "central",
-              segmentoNome:
-                vinculos.length > 0
-                  ? vinculos.map((v) => (v.sistema === "tramite" ? "Trâmite" : v.sistema)).join(" + ")
-                  : "BaseSys Central",
-              responsavel: c.nome,
-              responsavelCpf: "",
-              responsavelEmail: c.email || "",
-              email: c.email || "",
-              status: statusCentral,
-              statusNome: c.ativo ? "Ativa" : "Suspensa",
-              statusDetalhado: null,
-              dataCobranca: "—",
-              proximaCobrancaIso: null,
-              valor: "—",
-              valorMensalNum: 0,
-              valorContratadoNum: 0,
-              assinaturaAtualId: null,
-              assinaturaVigente: false,
-              assinaturaStatus: null,
-              licencaCodigo: null,
-              licencaExpiraEm: null,
-              cor: cores[idx % cores.length],
-              createdAt: c.criado_em || "",
-              acessos: vinculos.length,
-              totalUsuarios: 0,
-              ultimoPagamento: null,
-            }),
-            id: nexaMatch ? nexaMatch.id : c.id,
+                  : "Sem vínculo";
+
+          const valorTramiteSum = tramiteVinculos.reduce(
+            (acc, v) => acc + Number(v.valor_mensal ?? v.valor_contratado ?? 0),
+            0,
+          );
+          const proxVencTramite = firstTramite?.proximo_vencimento
+            ? formatDateBR(firstTramite.proximo_vencimento)
+            : "—";
+
+          unificados.push({
+            id: c.id,
+            nome: c.nome,
+            nomeFantasia: c.razao_social ?? null,
+            cnpj: c.documento || "—",
+            plano: planoLabelCentral,
+            planoId: null,
+            planoCodigo: firstTramite?.plano_codigo ?? null,
+            cicloCobranca: firstTramite?.ciclo_cobranca ?? null,
+            segmentoCodigo: tramiteVinculos.length > 0 ? "juridico" : "central",
+            segmentoNome:
+              vinculos.length > 0
+                ? [...new Set(vinculos.map((v) => (v.sistema === "tramite" ? "Trâmite" : v.sistema === "nexaerp" ? "NexaERP" : v.sistema)))].join(" + ")
+                : "BaseSys Central",
+            responsavel: c.nome,
+            responsavelCpf: "",
+            responsavelEmail: c.email || "",
+            email: c.email || "",
+            status: statusCentral,
+            statusNome: c.ativo ? "Ativa" : "Suspensa",
+            statusDetalhado: null,
+            dataCobranca: proxVencTramite,
+            proximaCobrancaIso: firstTramite?.proximo_vencimento ?? null,
+            valor: valorTramiteSum > 0 ? formatCurrency(valorTramiteSum) : "—",
+            valorMensalNum: valorTramiteSum,
+            valorContratadoNum: valorTramiteSum,
+            assinaturaAtualId: null,
+            assinaturaVigente: tramiteVinculos.some((v) => v.assinatura_status === "ativa"),
+            assinaturaStatus: firstTramite?.assinatura_status ?? null,
+            licencaCodigo: null,
+            licencaExpiraEm: null,
+            cor: cores[idx % cores.length],
+            createdAt: c.criado_em || "",
             centralId: c.id,
             vinculos,
-            nexaEmpresaId: nexaMatch?.id,
+            nexaEmpresaId: undefined,
+            syncEstado: syncConsolidado,
+            syncErro: syncPendente?.sync_erro ?? null,
           });
         });
 
@@ -749,11 +830,13 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
     stats?.empresasAtivas ?? empresas.filter((e) => e.status === "ativa").length;
   const mrrFormatted =
     stats?.mrrFormatted ??
-    formatCurrency(
-      empresas
-        .filter((e) => e.status === "ativa")
-        .reduce((acc, emp) => acc + emp.valorMensalNum, 0),
-    );
+    (stats?.mrr !== undefined
+      ? formatCurrency(Number(stats.mrr))
+      : formatCurrency(
+          empresas
+            .filter((e) => e.status === "ativa")
+            .reduce((acc, emp) => acc + emp.valorMensalNum, 0),
+        ));
   const inadimplencia =
     stats?.inadimplencia ??
     empresas.filter((e) => e.status === "bloqueada" || e.status === "suspensa").length;
@@ -823,6 +906,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
 
     setSubmitting(true);
     try {
+      const planoSel = planosDisponiveis.find((p) => p.id === createForm.planoId);
       const res = await api.auth.register({
         razaoSocial: createForm.nome.trim(),
         ...(createForm.nomeFantasia.trim()
@@ -843,6 +927,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
         responsavelNome: createForm.responsavel.trim(),
         responsavelCpf: createForm.responsavelCpf.trim(),
         planoId: createForm.planoId,
+        ...(planoSel?.codigo ? { planoCodigo: planoSel.codigo } : {}),
         segmentoCodigo: createForm.segmentoCodigo,
         cicloCobranca: createForm.cicloCobranca,
         ...(createForm.senha.trim() ? { senha: createForm.senha.trim() } : {}),
@@ -850,7 +935,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
 
       setFeedbackMsg({
         type: "ok",
-        text: res?.message || `Empresa ${createForm.nome} cadastrada com sucesso.`,
+        text: res?.nexa?.message || `Empresa ${createForm.nome} cadastrada com sucesso.`,
       });
       await carregarDadosPainel();
       closeModal();
@@ -1033,16 +1118,20 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
 
     setSubmitting(true);
     try {
-      const res = await api.auth.regularizarAcessoAdmin(usuarioRegularizar.id, {
-        acao: regularizarAcao,
-        motivo: motivoLimpo,
-        ...(regularizarAcao === "REDEFINIR_SENHA_EMERGENCIAL"
-          ? { senhaEmergencial: regularizarSenhaEmergencial }
-          : {}),
-        ...(regularizarAcao === "ENCERRAR_VIGILANCIA_AUDITADA"
-          ? { tokenId: regularizarTokenId.trim() }
-          : {}),
-      });
+      const res = await api.auth.regularizarAcessoAdmin(
+        usuarioRegularizar.id,
+        {
+          acao: regularizarAcao,
+          motivo: motivoLimpo,
+          ...(regularizarAcao === "REDEFINIR_SENHA_EMERGENCIAL"
+            ? { senhaEmergencial: regularizarSenhaEmergencial }
+            : {}),
+          ...(regularizarAcao === "ENCERRAR_VIGILANCIA_AUDITADA"
+            ? { tokenId: regularizarTokenId.trim() }
+            : {}),
+        },
+        modalData.empresaId,
+      );
       setFeedbackMsg({
         type: "ok",
         text: res?.message || "Acesso regularizado com sucesso.",
@@ -1064,7 +1153,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
     setModalError(null);
     setSubmitting(true);
     try {
-      const res = await api.admin.reenviarAcessoUsuario(usuarioId);
+      const res = await api.admin.reenviarAcessoUsuario(usuarioId, modalData.empresaId);
       setFeedbackMsg({
         type: "ok",
         text: res?.message || "Link de primeiro acesso reenviado.",
@@ -1100,8 +1189,11 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
     setModalError(null);
     setSubmitting(true);
     try {
+      const modSel = modulosCatalogo.find((m) => m.id === moduloSelecionadoConceder);
       const res = await api.assinaturas.adicionarModuloAdmin(assinaturaId, {
         moduloId: moduloSelecionadoConceder,
+        moduloSlug: modSel?.slug || modSel?.codigo || moduloSelecionadoConceder,
+        empresaId: modalData.empresaId,
         origem: "manual",
       });
       setFeedbackMsg({
@@ -1129,7 +1221,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
       );
       setFeedbackMsg({
         type: "ok",
-        text: res?.message || "Assinatura cancelada e licenças revogadas.",
+        text: res?.nexa?.message || "Assinatura cancelada e licenças revogadas.",
       });
       await carregarDetalhesEmpresa(modalData.empresaId);
       await carregarDadosPainel();
@@ -1746,7 +1838,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                             </td>
 
                             <td className="px-6 py-4">
-                              <div className="flex items-center">
+                              <div className="flex flex-col items-start gap-1">
                                 <span
                                   className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm font-medium ${statusColor.bg} ${statusColor.text}`}
                                 >
@@ -1767,6 +1859,24 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                                   )}
                                   <span>{getStatusLabel(empresa.status)}</span>
                                 </span>
+                                {empresa.syncEstado && (
+                                  <span
+                                    title={empresa.syncErro || undefined}
+                                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                      empresa.syncEstado === "sincronizado"
+                                        ? "bg-emerald-50 text-emerald-700"
+                                        : empresa.syncEstado === "pendente_sync" || empresa.syncEstado === "pendente"
+                                          ? "bg-amber-50 text-amber-700"
+                                          : "bg-red-50 text-red-700"
+                                    }`}
+                                  >
+                                    {empresa.syncEstado === "sincronizado"
+                                      ? "Sincronizado"
+                                      : empresa.syncEstado === "pendente_sync" || empresa.syncEstado === "pendente"
+                                        ? "Pendente Sync"
+                                        : "Erro Sync"}
+                                  </span>
+                                )}
                               </div>
                             </td>
 
@@ -4212,7 +4322,132 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                     </div>
                   </div>
                   <div>
-                    <h4 className="mb-2 text-xs font-bold uppercase text-gray-500">Produtos Vinculados</h4>
+                    <div className="mb-2 flex items-center justify-between">
+                      <h4 className="text-xs font-bold uppercase text-gray-500">Produtos Vinculados</h4>
+                      {caps.canCreateEmpresa && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setMsgTramiteOk(null);
+                            setModalError(null);
+                            const nextOpen = !mostrarFormTramite;
+                            setMostrarFormTramite(nextOpen);
+                            if (nextOpen && planosTramite.length === 0) {
+                              try {
+                                const res = await basesysApi.getPlanos("tramite");
+                                const lista = Array.isArray(res?.planos) ? res.planos.filter((p) => p.ativo) : [];
+                                setPlanosTramite(lista);
+                                if (lista[0]) {
+                                  setFormTramite((prev) => ({ ...prev, planoCodigo: prev.planoCodigo || lista[0].codigo }));
+                                }
+                              } catch {
+                                /* silencioso: erro exibido ao submeter */
+                              }
+                            }
+                          }}
+                          className="rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+                        >
+                          {mostrarFormTramite ? "Cancelar" : "+ Provisionar Escritório Trâmite"}
+                        </button>
+                      )}
+                    </div>
+                    {msgTramiteOk && (
+                      <div className="mb-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+                        {msgTramiteOk}
+                      </div>
+                    )}
+                    {mostrarFormTramite && caps.canCreateEmpresa && (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          setModalError(null);
+                          setMsgTramiteOk(null);
+                          setSubmitting(true);
+                          try {
+                            const res = await tramiteApi.provisionarEscritorio({
+                              clienteId: detalheCentral.cliente.id,
+                              escritorio: formTramite.escritorio,
+                              responsavel: formTramite.responsavel || formTramite.escritorio,
+                              email: formTramite.email,
+                              planoCodigo: formTramite.planoCodigo,
+                              cicloCobranca: formTramite.cicloCobranca,
+                            });
+                            setMsgTramiteOk(`Escritório Trâmite #${res.escritorio.id} provisionado e vinculado ao cliente.`);
+                            setFormTramite({
+                              escritorio: "",
+                              responsavel: "",
+                              email: "",
+                              planoCodigo: planosTramite[0]?.codigo || "",
+                              cicloCobranca: "mensal",
+                            });
+                            setMostrarFormTramite(false);
+                            const refreshed = await basesysApi.getClienteDetalhes(detalheCentral.cliente.id);
+                            setDetalheCentral(refreshed);
+                            void carregarEmpresas(currentPage, debouncedSearchTerm, statusFilter, segmentoFilter, produtoFilter);
+                          } catch (err: any) {
+                            setModalError(err?.message || "Erro ao provisionar escritório Trâmite.");
+                          } finally {
+                            setSubmitting(false);
+                          }
+                        }}
+                        className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-blue-100 bg-blue-50/40 p-3 text-xs sm:grid-cols-2"
+                      >
+                        <input
+                          required
+                          placeholder="Nome do escritório"
+                          value={formTramite.escritorio}
+                          onChange={(e) => setFormTramite((p) => ({ ...p, escritorio: e.target.value }))}
+                          className="rounded border border-gray-300 bg-white px-2.5 py-1.5"
+                        />
+                        <input
+                          required
+                          placeholder="Responsável"
+                          value={formTramite.responsavel}
+                          onChange={(e) => setFormTramite((p) => ({ ...p, responsavel: e.target.value }))}
+                          className="rounded border border-gray-300 bg-white px-2.5 py-1.5"
+                        />
+                        <input
+                          required
+                          type="email"
+                          placeholder="E-mail do responsável"
+                          value={formTramite.email}
+                          onChange={(e) => setFormTramite((p) => ({ ...p, email: e.target.value }))}
+                          className="rounded border border-gray-300 bg-white px-2.5 py-1.5"
+                        />
+                        <div className="flex gap-2">
+                          <select
+                            required
+                            value={formTramite.planoCodigo}
+                            onChange={(e) => setFormTramite((p) => ({ ...p, planoCodigo: e.target.value }))}
+                            className="flex-1 rounded border border-gray-300 bg-white px-2 py-1.5"
+                          >
+                            <option value="">Plano Trâmite...</option>
+                            {planosTramite.map((p) => (
+                              <option key={p.id} value={p.codigo}>
+                                {p.nome}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={formTramite.cicloCobranca}
+                            onChange={(e) => setFormTramite((p) => ({ ...p, cicloCobranca: e.target.value as "mensal" | "anual" }))}
+                            className="rounded border border-gray-300 bg-white px-2 py-1.5"
+                          >
+                            <option value="mensal">Mensal</option>
+                            <option value="anual">Anual</option>
+                          </select>
+                        </div>
+                        <div className="flex justify-end sm:col-span-2">
+                          <button
+                            type="submit"
+                            disabled={submitting}
+                            className="rounded bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                          >
+                            {submitting ? "Provisionando..." : "Confirmar Provisionamento"}
+                          </button>
+                        </div>
+                      </form>
+                    )}
                     <div className="space-y-2">
                       {detalheCentral.vinculos.map((v) => (
                         <div
@@ -4223,8 +4458,33 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                             <span className="font-bold uppercase text-gray-900">{v.sistema}</span>{" "}
                             <span className="text-gray-500">#{v.externo_id}</span>
                             {v.externo_nome && <div className="text-gray-600">{v.externo_nome}</div>}
+                            {(v.plano_nome || v.max_usuarios) && (
+                              <div className="mt-0.5 text-[11px] text-gray-500">
+                                {v.plano_nome ? `Plano: ${v.plano_nome}` : ""}
+                                {v.ciclo_cobranca ? ` (${v.ciclo_cobranca})` : ""}
+                                {v.max_usuarios ? ` · Até ${v.max_usuarios} usuários` : ""}
+                              </div>
+                            )}
                           </div>
                           <div className="flex items-center gap-2">
+                            {v.sync_estado && (
+                              <span
+                                title={v.sync_erro || undefined}
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  v.sync_estado === "sincronizado"
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : v.sync_estado === "pendente_sync" || v.sync_estado === "pendente"
+                                      ? "bg-amber-50 text-amber-700"
+                                      : "bg-red-50 text-red-700"
+                                }`}
+                              >
+                                {v.sync_estado === "sincronizado"
+                                  ? "Sincronizado"
+                                  : v.sync_estado === "pendente_sync" || v.sync_estado === "pendente"
+                                    ? "Pendente Sync"
+                                    : "Erro Sync"}
+                              </span>
+                            )}
                             <span
                               className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                                 v.status === "ativo" ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700"
@@ -4232,6 +4492,25 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                             >
                               {v.status}
                             </span>
+                            {caps.canManageEmpresas && v.sync_estado && v.sync_estado !== "sincronizado" && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setModalError(null);
+                                  try {
+                                    await basesysApi.reprocessarSyncVinculo(detalheCentral.cliente.id, v.id);
+                                    const refreshed = await basesysApi.getClienteDetalhes(detalheCentral.cliente.id);
+                                    setDetalheCentral(refreshed);
+                                    void carregarEmpresas(currentPage, debouncedSearchTerm, statusFilter, segmentoFilter, produtoFilter);
+                                  } catch (err: any) {
+                                    setModalError(err?.message || "Erro ao reprocessar sincronização.");
+                                  }
+                                }}
+                                className="rounded border border-amber-300 bg-amber-50 px-2 py-1 font-medium text-amber-800 hover:bg-amber-100"
+                              >
+                                Reprocessar
+                              </button>
+                            )}
                             {caps.canManageEmpresas && (
                               <button
                                 type="button"

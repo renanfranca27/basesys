@@ -230,16 +230,23 @@ const Receita = () => {
 
   const avatarPalette = ["#2563eb", "#7c3aed", "#059669", "#d97706", "#dc2626"];
   const mensalidades = faturas.map((fatura, idx) => {
-    const nomeEmpresa = fatura.empresa?.razao_social || fatura.empresa_id;
+    const nomeEmpresa = String(
+      fatura.empresa?.razao_social ||
+        fatura.empresa_nome ||
+        fatura.cliente_nome ||
+        fatura.empresa_id ||
+        "Cliente",
+    );
+    const numFatura = fatura.numero_fatura || `BS-${String(fatura.id || "").slice(0, 8).toUpperCase()}`;
     return {
       id: fatura.id,
       empresa: nomeEmpresa,
       letra: nomeEmpresa.charAt(0).toUpperCase() || "E",
       cor: avatarPalette[idx % avatarPalette.length],
-      plano: `${fatura.numero_fatura}${fatura.assinatura?.plano?.nome ? ` · ${fatura.assinatura.plano.nome}` : ""}`,
-      vencimento: formatDateBR(fatura.data_vencimento),
-      valor: formatCurrency(Number(fatura.valor_total || 0)),
-      statusCodigo: fatura.status_fatura?.codigo || "aberta",
+      plano: `${numFatura}${fatura.assinatura?.plano?.nome ? ` · ${fatura.assinatura.plano.nome}` : ""}`,
+      vencimento: formatDateBR(fatura.data_vencimento || fatura.vencimento),
+      valor: formatCurrency(Number(fatura.valor_total ?? fatura.valor ?? 0)),
+      statusCodigo: fatura.status_fatura?.codigo || fatura.status || "aberta",
     };
   });
 

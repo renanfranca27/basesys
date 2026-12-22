@@ -9,6 +9,8 @@ import { Footer } from './components/Footer';
 import { DemoModal } from './components/DemoModal';
 import { AdminPortal } from './components/AdminPortal';
 import { CheckoutModal } from './components/CheckoutModal';
+import { TramiteCadastroPage } from './components/TramiteCadastroPage';
+import { TramitePagamentoPage } from './components/TramitePagamentoPage';
 
 const HOME_TITLE = 'Basesys — Gestão e Tecnologia | NexaERP e Sistemas Sob Medida';
 
@@ -22,6 +24,20 @@ function getSlugFromHash(): string | null {
 
 function isAdminHash(): boolean {
   return window.location.hash.toLowerCase().startsWith('#/admin');
+}
+
+function getTramiteCadastroRoute(): { view: 'cadastro' | 'pagamento'; checkoutId: string } | null {
+  const hash = window.location.hash;
+  const [pathPart, queryPart = ''] = hash.split('?');
+  const normalized = pathPart.toLowerCase().replace(/\/+$/, '');
+  if (normalized === '#/cadastro/tramite') {
+    return { view: 'cadastro', checkoutId: '' };
+  }
+  if (normalized === '#/cadastro/tramite/pagamento') {
+    const params = new URLSearchParams(queryPart);
+    return { view: 'pagamento', checkoutId: params.get('checkout') || '' };
+  }
+  return null;
 }
 
 function getInitialDarkMode(): boolean {
@@ -40,6 +56,9 @@ export default function App() {
     getSlugFromHash()
   );
   const [adminOpen, setAdminOpen] = useState<boolean>(() => isAdminHash());
+  const [tramiteRoute, setTramiteRoute] = useState<{ view: 'cadastro' | 'pagamento'; checkoutId: string } | null>(() =>
+    getTramiteCadastroRoute()
+  );
   const [selectedSegmentId, setSelectedSegmentId] = useState<NexaSegmentId>('lojas-varejo');
   const [isDark, setIsDark] = useState<boolean>(() => getInitialDarkMode());
   const [demoModalOpen, setDemoModalOpen] = useState(false);
@@ -62,19 +81,29 @@ export default function App() {
   }, [isDark]);
 
   useEffect(() => {
+    if (tramiteRoute?.view === 'cadastro') {
+      document.title = 'Cadastro Trâmite — Basesys | Gestão e Tecnologia';
+      return;
+    }
+    if (tramiteRoute?.view === 'pagamento') {
+      document.title = 'Pagamento Trâmite — Basesys | Gestão e Tecnologia';
+      return;
+    }
     const product = activeProductSlug
       ? PRODUCTS.find((p) => p.slug === activeProductSlug)
       : null;
     document.title = product
       ? `${product.name} — Basesys | Gestão e Tecnologia`
       : HOME_TITLE;
-  }, [activeProductSlug]);
+  }, [activeProductSlug, tramiteRoute]);
 
   useEffect(() => {
     const handleHashChange = () => {
       const nextAdmin = isAdminHash();
-      const nextSlug = nextAdmin ? null : getSlugFromHash();
+      const nextTramite = nextAdmin ? null : getTramiteCadastroRoute();
+      const nextSlug = nextAdmin || nextTramite ? null : getSlugFromHash();
       setAdminOpen(nextAdmin);
+      setTramiteRoute(nextTramite);
       setActiveProductSlug(nextSlug);
       if (skipNextHashScrollRef.current) {
         skipNextHashScrollRef.current = false;
@@ -108,6 +137,7 @@ export default function App() {
 
   const navigateToProduct = (slug: string, segmentId?: NexaSegmentId) => {
     setAdminOpen(false);
+    setTramiteRoute(null);
     if (segmentId) {
       setSelectedSegmentId(segmentId);
     }
@@ -127,6 +157,7 @@ export default function App() {
 
   const navigateHome = (sectionId?: string) => {
     setAdminOpen(false);
+    setTramiteRoute(null);
     if (window.location.hash && window.location.hash !== '#/') {
       skipNextHashScrollRef.current = true;
       window.location.hash = '#/';
@@ -142,10 +173,34 @@ export default function App() {
 
   const navigateAdmin = () => {
     setActiveProductSlug(null);
+    setTramiteRoute(null);
     setAdminOpen(true);
     if (window.location.hash !== '#/admin') {
       skipNextHashScrollRef.current = true;
       window.location.hash = '#/admin';
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const navigateToTramiteCadastro = () => {
+    setAdminOpen(false);
+    setActiveProductSlug(null);
+    setTramiteRoute({ view: 'cadastro', checkoutId: '' });
+    if (window.location.hash !== '#/cadastro/tramite') {
+      skipNextHashScrollRef.current = true;
+      window.location.hash = '#/cadastro/tramite';
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const navigateToTramitePagamento = (checkoutId: string) => {
+    setAdminOpen(false);
+    setActiveProductSlug(null);
+    const targetHash = `#/cadastro/tramite/pagamento?checkout=${encodeURIComponent(checkoutId)}`;
+    setTramiteRoute({ view: 'pagamento', checkoutId });
+    if (window.location.hash !== targetHash) {
+      skipNextHashScrollRef.current = true;
+      window.location.hash = targetHash;
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -167,6 +222,25 @@ export default function App() {
 
   if (adminOpen) {
     return <AdminPortal onBackHome={() => navigateHome()} />;
+  }
+
+  if (tramiteRoute?.view === 'cadastro') {
+    return (
+      <TramiteCadastroPage
+        onBackHome={() => navigateHome()}
+        onGoToPagamento={navigateToTramitePagamento}
+      />
+    );
+  }
+
+  if (tramiteRoute?.view === 'pagamento') {
+    return (
+      <TramitePagamentoPage
+        checkoutId={tramiteRoute.checkoutId}
+        onBackToCadastro={navigateToTramiteCadastro}
+        onBackHome={() => navigateHome()}
+      />
+    );
   }
 
   return (
@@ -206,6 +280,7 @@ export default function App() {
               isDark={isDark}
               onSelectLandingPage={navigateToProduct}
               onOpenDemoModal={openDemoModal}
+              onOpenTramiteCadastro={navigateToTramiteCadastro}
             />
           )}
         </main>

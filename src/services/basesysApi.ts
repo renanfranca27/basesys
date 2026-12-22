@@ -129,7 +129,19 @@ export interface ClienteVinculo {
   externo_id: string;
   externo_nome?: string | null;
   status?: string;
+  sync_estado?: string | null;
+  sync_erro?: string | null;
+  ultima_sincronizacao_em?: string | null;
   criado_em?: string;
+  plano_codigo?: string | null;
+  plano_nome?: string | null;
+  ciclo_cobranca?: string | null;
+  assinatura_status?: string | null;
+  valor_mensal?: number | null;
+  valor_contratado?: number | null;
+  proximo_vencimento?: string | null;
+  max_usuarios?: number | null;
+  modulos_slugs?: string[] | null;
 }
 
 export interface ClienteCentral {
@@ -164,10 +176,15 @@ export interface PlanoCentral {
   valor_mensal: number;
   valor_anual?: number | null;
   periodicidade?: string;
+  max_usuarios?: number | null;
+  recursos?: string | string[] | null;
   funcionalidades?: string[];
   limites?: Record<string, any>;
+  modulos_slugs?: string[];
   modulos?: string[];
+  destaque?: boolean;
   ativo: boolean;
+  ordem?: number;
 }
 
 export interface AssinaturaCentral {
@@ -175,12 +192,20 @@ export interface AssinaturaCentral {
   cliente_id?: string | null;
   sistema: string;
   plano_id?: string | null;
+  plano_codigo?: string | null;
   plano_nome?: string | null;
   cliente_nome: string;
   cliente_email?: string | null;
   cliente_externo_id?: string | null;
-  status: 'ativa' | 'suspensa' | 'cancelada' | 'trial' | string;
+  status: 'ativa' | 'pendente' | 'suspensa' | 'cancelada' | 'trial' | string;
+  ciclo_cobranca?: 'mensal' | 'anual' | string;
   valor?: number;
+  valor_mensal?: number | null;
+  valor_contratado?: number | null;
+  modulos_slugs?: string[] | null;
+  limites?: Record<string, any>;
+  sync_estado?: string | null;
+  sync_erro?: string | null;
   periodicidade?: string;
   proximo_vencimento?: string | null;
   criado_em?: string;
@@ -256,8 +281,70 @@ export const tramiteApi = {
     reqBackend<{ ok: boolean; sistema: string; total: number; ativos: number }>(
       '/api/basesys-admin/tramite/saude',
     ),
+  listarModulos: () =>
+    reqBackend<{ modulos: Array<{ id: string; slug: string; nome: string; grupo?: string; ativo: boolean }> }>(
+      '/api/basesys-admin/tramite-v2/modulos',
+    ),
   listarEscritorios: () =>
-    reqBackend<{ escritorios: EscritorioTramite[] }>('/api/basesys-admin/tramite/escritorios'),
+    reqBackend<{ escritorios: EscritorioTramite[] }>('/api/basesys-admin/tramite-v2/escritorios'),
+  getEscritorio: (id: number | string) =>
+    reqBackend<{ escritorio: EscritorioTramite; vinculo: ClienteVinculo | null; assinatura: AssinaturaCentral | null }>(
+      `/api/basesys-admin/tramite-v2/escritorios/${id}`,
+    ),
+  listarUsuarios: (id: number | string) =>
+    reqBackend<{ usuarios: Array<{ id: number; nome: string; email: string; papel: string; ativo: boolean }> }>(
+      `/api/basesys-admin/tramite-v2/escritorios/${id}/usuarios`,
+    ),
+  provisionarEscritorio: (
+    body: {
+      clienteId?: string;
+      escritorio: string;
+      responsavel: string;
+      email: string;
+      oab?: string;
+      senha?: string;
+      planoId?: string;
+      planoCodigo?: string;
+      cicloCobranca?: 'mensal' | 'anual';
+      maxUsuarios?: number | null;
+      modulosAtivos?: string[] | null;
+      documento?: string;
+      telefone?: string;
+    },
+    idempotencyKey?: string,
+  ) =>
+    reqBackend<{
+      ok: boolean;
+      idempotente: boolean;
+      idempotency_key: string;
+      cliente: ClienteCentral;
+      vinculo: ClienteVinculo;
+      assinatura: AssinaturaCentral;
+      escritorio: EscritorioTramite;
+      usuario: { id: number; nome: string; email: string };
+      senha_provisoria?: string;
+    }>('/api/basesys-admin/tramite/escritorios/provisionar', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: idempotencyKey ? { 'x-idempotency-key': idempotencyKey } : undefined,
+    }),
+  reprocessarProvisionamento: (body: {
+    idempotency_key: string;
+    clienteId: string;
+    planoId?: string;
+    planoCodigo?: string;
+    escritorio?: string;
+    responsavel?: string;
+    email?: string;
+    cicloCobranca?: 'mensal' | 'anual';
+  }) =>
+    reqBackend<{ ok: boolean; idempotente: boolean; vinculo: ClienteVinculo; assinatura: AssinaturaCentral; escritorio: EscritorioTramite }>(
+      '/api/basesys-admin/tramite/escritorios/reprocessar-provisionamento',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
   criarEscritorio: (body: {
     escritorio: string;
     responsavel: string;
@@ -274,12 +361,43 @@ export const tramiteApi = {
       body: JSON.stringify(body),
       headers: { 'x-idempotency-key': `tramite-create-${Date.now()}` },
     }),
-  atualizarEscritorio: (id: number, body: { ativo?: boolean; nome?: string }) =>
-    reqBackend<{ escritorio: EscritorioTramite }>(`/api/basesys-admin/tramite/escritorios/${id}`, {
+  atualizarEscritorio: (id: number | string, body: { nome?: string }) =>
+    reqBackend<{ escritorio: EscritorioTramite }>(`/api/basesys-admin/tramite-v2/escritorios/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
       headers: { 'x-idempotency-key': `tramite-patch-${id}-${Date.now()}` },
     }),
+  atualizarStatusEscritorio: (
+    id: number | string,
+    body: { status: 'ativa' | 'suspensa' | 'bloqueada' | 'cancelada'; motivo?: string },
+  ) =>
+    reqBackend<{ ok: boolean; escritorio: EscritorioTramite; idempotency_key: string }>(
+      `/api/basesys-admin/tramite-v2/escritorios/${id}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+        headers: { 'x-idempotency-key': `tramite-status-${id}-${Date.now()}` },
+      },
+    ),
+  atualizarEntitlementsEscritorio: (
+    id: number | string,
+    body: {
+      planoId?: string;
+      planoCodigo?: string;
+      cicloCobranca?: 'mensal' | 'anual';
+      maxUsuarios?: number | null;
+      modulosAtivos?: string[] | null;
+      licencaExpiraEm?: string | null;
+    },
+  ) =>
+    reqBackend<{ ok: boolean; escritorio: EscritorioTramite; idempotency_key: string }>(
+      `/api/basesys-admin/tramite-v2/escritorios/${id}/entitlements`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+        headers: { 'x-idempotency-key': `tramite-ent-${id}-${Date.now()}` },
+      },
+    ),
 };
 
 export const nexaerpProxyApi = {
@@ -491,10 +609,93 @@ export const basesysApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  updateAssinatura: (id: string, body: Partial<AssinaturaCentral>) =>
-    reqBackend<{ assinatura: AssinaturaCentral }>(`/api/basesys-admin/assinaturas/${id}`, {
+  updateAssinatura: (
+    id: string,
+    body: Partial<AssinaturaCentral> & {
+      motivo?: string;
+      data_expiracao_licenca?: string;
+      plano_id_reativacao?: string;
+    },
+    idempotencyKey?: string,
+  ) =>
+    reqBackend<{ assinatura: AssinaturaCentral; nexa?: any }>(`/api/basesys-admin/assinaturas/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
+      headers: idempotencyKey ? { 'x-idempotency-key': idempotencyKey } : undefined,
+    }),
+  reprocessarSyncAssinatura: (id: string, idempotencyKey?: string) =>
+    reqBackend<{ ok: boolean; assinatura: AssinaturaCentral; idempotente?: boolean }>(
+      `/api/basesys-admin/assinaturas/${encodeURIComponent(id)}/reprocessar-sync`,
+      {
+        method: 'POST',
+        body: JSON.stringify({}),
+        headers: idempotencyKey ? { 'x-idempotency-key': idempotencyKey } : undefined,
+      },
+    ),
+  reprocessarSyncVinculo: (clienteId: string, vinculoId: string, status?: 'ativo' | 'suspenso') =>
+    reqBackend<{ ok: boolean; vinculo: ClienteVinculo; cached?: boolean }>(
+      `/api/basesys-admin/clientes/${encodeURIComponent(clienteId)}/vinculos/${encodeURIComponent(vinculoId)}/reprocessar`,
+      {
+        method: 'POST',
+        body: JSON.stringify(status ? { status } : {}),
+      },
+    ),
+
+  // Integração Oficial NexaERP V2 (Etapa B.1 — /api/basesys-admin/nexaerp-v2/*)
+  getStatsCentral: () => reqBackend<Record<string, any>>('/api/basesys-admin/stats'),
+  getModulosCatalogo: () =>
+    reqBackend<{ modulos: Array<{ id: string; slug: string; codigo: string; nome: string; descricao?: string; ativo?: boolean }> }>(
+      '/api/basesys-admin/modulos-catalogo',
+    ),
+  provisionarEmpresaNexa: (body: Record<string, any>, idempotencyKey?: string) =>
+    reqBackend<{
+      ok: boolean;
+      idempotente?: boolean;
+      idempotency_key: string;
+      cliente: ClienteCentral;
+      vinculo: ClienteVinculo;
+      assinatura: AssinaturaCentral;
+      empresa_id: string;
+      usuario_id?: string | null;
+      nexa?: any;
+    }>('/api/basesys-admin/nexaerp/empresas/provisionar', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: idempotencyKey ? { 'x-idempotency-key': idempotencyKey } : undefined,
+    }),
+  reprocessarProvisionamentoNexa: (idempotency_key: string) =>
+    reqBackend<any>('/api/basesys-admin/nexaerp/empresas/reprocessar-provisionamento', {
+      method: 'POST',
+      body: JSON.stringify({ idempotency_key }),
+    }),
+  aplicarStatusEmpresaNexa: (
+    empresaId: string,
+    body: { status: string; motivo: string; origemDecisao?: string; proximaCobranca?: string; planoIdReativacao?: string },
+    idempotencyKey?: string,
+  ) =>
+    reqBackend<any>(`/api/basesys-admin/nexaerp-v2/empresas/${encodeURIComponent(empresaId)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      headers: idempotencyKey ? { 'x-idempotency-key': idempotencyKey } : undefined,
+    }),
+  aplicarEntitlementsEmpresaNexa: (
+    empresaId: string,
+    body: {
+      planoId?: string;
+      planoCodigo?: string;
+      cicloCobranca?: string;
+      valorMensal?: number;
+      valorContratado?: number;
+      modulosSlugs?: string[];
+      proximaCobranca?: string;
+      dataExpiracaoLicenca?: string;
+    },
+    idempotencyKey?: string,
+  ) =>
+    reqBackend<any>(`/api/basesys-admin/nexaerp-v2/empresas/${encodeURIComponent(empresaId)}/entitlements`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      headers: idempotencyKey ? { 'x-idempotency-key': idempotencyKey } : undefined,
     }),
 
   // Faturas Centrais
@@ -601,4 +802,179 @@ export const basesysApi = {
       body: JSON.stringify(body),
       headers: { 'x-idempotency-key': `card-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` },
     }),
+};
+
+// ── API Pública de Cadastro e Checkout do Trâmite (sem token administrativo) ──
+async function reqPublic<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (!headers.has('Content-Type') && init.body && typeof init.body === 'string') {
+    headers.set('Content-Type', 'application/json');
+  }
+  const res = await fetch(`${BASESYS_BACKEND_URL}${path}`, {
+    ...init,
+    headers,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg =
+      (Array.isArray(data?.erros) ? data.erros.join('\n') : null) ||
+      (Array.isArray(data?.message) ? data.message.join(', ') : data?.message) ||
+      data?.erro ||
+      data?.error ||
+      `Erro HTTP ${res.status}`;
+    throw new Error(msg);
+  }
+  return data as T;
+}
+
+export interface PlanoPublicoItem {
+  id: string;
+  codigo: string;
+  nome: string;
+  descricao: string | null;
+  valor_mensal: number | string;
+  valor_anual: number | string | null;
+  destaque: boolean;
+  max_usuarios: number | null;
+  recursos: string | null;
+  modulos_slugs: string[];
+  ordem: number;
+}
+
+export interface CadastroTramitePayload {
+  razao_social: string;
+  cnpj: string;
+  telefone: string;
+  cep: string;
+  rua: string;
+  numero: string;
+  complemento?: string;
+  bairro: string;
+  uf: string;
+  cidade: string;
+  responsavel_nome: string;
+  responsavel_cpf: string;
+  responsavel_email: string;
+  plano_id: string;
+  ciclo_cobranca: 'mensal' | 'anual';
+}
+
+export interface CadastroTramiteResponse {
+  checkout_id: string;
+  checkout_token: string;
+  status: string;
+  expira_em: string;
+  fatura_id: string;
+  assinatura_id: string;
+  valor: number;
+  ciclo_cobranca: 'mensal' | 'anual';
+  plano: {
+    id: string;
+    nome: string;
+    descricao: string | null;
+    recursos: string | null;
+    max_usuarios: number | null;
+  };
+  empresa: {
+    razao_social: string;
+    email: string;
+  };
+}
+
+export interface CheckoutTramiteStatusResponse {
+  checkout_id: string;
+  status: 'aguardando_pagamento' | 'pagamento_pendente' | 'pago' | 'expirado' | 'cancelado' | string;
+  fatura_status: string;
+  metodo_pagamento: 'pix' | 'cartao' | null;
+  valor: number;
+  ciclo_cobranca: 'mensal' | 'anual';
+  expira_em: string;
+  pago_em: string | null;
+  empresa: {
+    razao_social: string;
+    email: string;
+  };
+  plano: {
+    id: string;
+    nome: string;
+    descricao: string | null;
+    recursos: string | null;
+    max_usuarios: number | null;
+  };
+  pix: {
+    copia_e_cola: string;
+    qr_code_base64: string | null;
+    expira_em: string | null;
+  } | null;
+  escritorio_criado?: boolean;
+  email_acesso_status?: 'pendente' | 'enviado' | 'falha' | null;
+  tramite_url?: string;
+  autorizacao_liberada: boolean;
+  autorizacao_consumida?: boolean;
+  autorizacao_expira_em: string | null;
+  url_provisionamento: string | null;
+}
+
+export interface PagarCheckoutTramiteResponse {
+  ok: boolean;
+  idempotente?: boolean;
+  metodo: 'pix' | 'cartao';
+  status: string;
+  gateway_status?: string;
+  payment_id: string;
+  pix?: {
+    copia_e_cola: string;
+    qr_code_base64: string | null;
+    expira_em: string | null;
+  };
+}
+
+export const basesysPublicApi = {
+  listarPlanosPublicos: (sistema = 'tramite') =>
+    reqPublic<{ sistema: string; planos: PlanoPublicoItem[] }>(
+      `/api/basesys-public/planos?sistema=${encodeURIComponent(sistema)}`,
+    ),
+
+  criarCadastroTramite: (payload: CadastroTramitePayload) =>
+    reqPublic<CadastroTramiteResponse>('/api/basesys-public/cadastros/tramite', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  consultarCheckoutTramite: (checkoutId: string, checkoutToken: string) =>
+    reqPublic<CheckoutTramiteStatusResponse>(
+      `/api/basesys-public/tramite/checkouts/${encodeURIComponent(checkoutId)}`,
+      {
+        headers: { 'X-Checkout-Token': checkoutToken },
+      },
+    ),
+
+  pagarCheckoutTramite: (
+    checkoutId: string,
+    checkoutToken: string,
+    idempotencyKey: string,
+    payload:
+      | { metodo: 'pix' }
+      | {
+          metodo: 'cartao';
+          cartao: {
+            holderName: string;
+            number: string;
+            expiryMonth: string;
+            expiryYear: string;
+            ccv: string;
+          };
+        },
+  ) =>
+    reqPublic<PagarCheckoutTramiteResponse>(
+      `/api/basesys-public/tramite/checkouts/${encodeURIComponent(checkoutId)}/pagar`,
+      {
+        method: 'POST',
+        headers: {
+          'X-Checkout-Token': checkoutToken,
+          'X-Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify(payload),
+      },
+    ),
 };

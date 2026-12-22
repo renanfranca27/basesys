@@ -6,6 +6,7 @@ export const SOLUTION_LABELS: Readonly<Record<string, string>> = {
   'mercados-padarias': 'NexaERP — Mercados e Padarias',
   'bares-restaurantes': 'NexaERP — Bares e Restaurantes',
   'saloes-barbearias': 'NexaERP — Salões e Barbearias',
+  tramite: 'Trâmite — Gestão Jurídica para Escritórios',
   'sob-medida': 'Sistema Sob Medida (Projeto Exclusivo)',
 };
 

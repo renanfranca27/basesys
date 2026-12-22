@@ -12,6 +12,7 @@ import {
   ENGINEERING_PILLARS,
   HUB_RESULTS_HIGHLIGHTS,
   NEXA_PRODUCT,
+  TRAMITE_PRODUCT,
   type NexaSegmentId,
 } from '../data/products';
 import { LeadCaptureForm } from './LeadCaptureForm';
@@ -24,6 +25,7 @@ interface MidwayHubProps {
   isDark: boolean;
   onSelectLandingPage: (slug: string, segmentId?: NexaSegmentId) => void;
   onOpenDemoModal: (interestKey?: string) => void;
+  onOpenTramiteCadastro: () => void;
 }
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -131,6 +133,7 @@ export function MidwayHub({
   isDark,
   onSelectLandingPage,
   onOpenDemoModal,
+  onOpenTramiteCadastro,
 }: MidwayHubProps) {
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
@@ -296,6 +299,18 @@ export function MidwayHub({
               onSelectLandingPage={onSelectLandingPage}
               onRequestDemo={(slug) => onOpenDemoModal(slug)}
               externalUrl="https://nexaerp.com.br"
+            />
+
+            <MidwayProductCard
+              product={TRAMITE_PRODUCT}
+              index={1}
+              onSelectLandingPage={onSelectLandingPage}
+              onRequestDemo={(slug) => onOpenDemoModal(slug)}
+              primaryOpensDemo
+              onPrimaryAction={onOpenTramiteCadastro}
+              modulesHeading="Módulos principais"
+              primaryCtaLabel="Cadastrar Escritório"
+              secondaryCtaLabel="Conhecer o Trâmite"
             />
 
             <CustomSoftwareCard
