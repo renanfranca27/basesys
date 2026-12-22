@@ -89,6 +89,8 @@ type ModalType =
 interface ModalData {
   empresaId: string;
   empresaNome: string;
+  centralId?: string;
+  nexaEmpresaId?: string;
 }
 
 const SEGMENTOS_OPCOES: Array<{ codigo: SegmentoCodigoV2; nome: string }> = [
@@ -1003,8 +1005,8 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
     }
   };
 
-  const handleDeletar = (id: string, nome: string) => {
-    openModalWithReset("deletar", { empresaId: id, empresaNome: nome });
+  const handleDeletar = (id: string, nome: string, centralId?: string, nexaEmpresaId?: string) => {
+    openModalWithReset("deletar", { empresaId: id, empresaNome: nome, centralId, nexaEmpresaId });
   };
 
   const confirmarDelecao = async () => {
@@ -1013,10 +1015,27 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
     setSubmitting(true);
 
     try {
-      const res = await api.empresas.delete(modalData.empresaId);
+      let res: any;
+      if (modalData.centralId) {
+        const idemKey = `bs-cli-del-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        res = await basesysApi.deleteCliente(modalData.centralId, idemKey);
+      } else {
+        const targetNexaId = String(modalData.nexaEmpresaId || modalData.empresaId || "").trim();
+        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if (!uuidRegex.test(targetNexaId)) {
+          setModalError(
+            "Esta empresa não possui cadastro central nem identificador UUID válido do NexaERP.",
+          );
+          return;
+        }
+        res = await api.empresas.delete(targetNexaId);
+      }
+      const syncPendente = res?.sincronizacao && res.sincronizacao.completa === false;
       setFeedbackMsg({
-        type: "ok",
-        text: res?.message || `Empresa ${modalData.empresaNome} desativada logicamente.`,
+        type: syncPendente ? "err" : "ok",
+        text:
+          res?.message ||
+          `Empresa ${modalData.empresaNome} desativada logicamente.`,
       });
       await carregarDadosPainel();
       closeModal();
@@ -1939,7 +1958,14 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                                 {caps.canManageEmpresas && (
                                   <button
                                     type="button"
-                                    onClick={() => handleDeletar(empresa.id, empresa.nome)}
+                                    onClick={() =>
+                                      handleDeletar(
+                                        empresa.id,
+                                        empresa.nome,
+                                        empresa.centralId,
+                                        empresa.nexaEmpresaId,
+                                      )
+                                    }
                                     className="rounded-lg p-2 text-red-600 transition hover:bg-red-50"
                                     title="Desativar"
                                     aria-label={`Desativar ${empresa.nome}`}

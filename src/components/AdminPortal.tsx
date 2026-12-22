@@ -30,7 +30,6 @@ function extractRecoveryToken(): string {
 
 export function AdminPortal({ onBackHome }: { onBackHome: () => void }) {
   const [user, setUser] = useState<AdminUser | null>(null);
-  const [precisaBootstrap, setPrecisaBootstrap] = useState(false);
   const [verificando, setVerificando] = useState(true);
   const [recoveryToken] = useState(() => extractRecoveryToken());
 
@@ -40,8 +39,6 @@ export function AdminPortal({ onBackHome }: { onBackHome: () => void }) {
   useEffect(() => {
     (async () => {
       try {
-        const estado = await basesysApi.authEstado().catch(() => ({ precisa_bootstrap: false }));
-        setPrecisaBootstrap(Boolean(estado?.precisa_bootstrap));
         if (!recoveryToken && getAdminToken()) {
           const me = await basesysApi.me();
           setUser(me.admin);
@@ -101,11 +98,9 @@ export function AdminPortal({ onBackHome }: { onBackHome: () => void }) {
     const initialView: AuthView = recoveryToken ? 'redefinir' : 'login';
     return (
       <AdminAuthPages
-        precisaBootstrap={precisaBootstrap}
         initialView={initialView}
         recoveryToken={recoveryToken}
         onAuthenticated={handleAuthenticated}
-        onBootstrapDone={() => setPrecisaBootstrap(false)}
         onBackHome={onBackHome}
       />
     );

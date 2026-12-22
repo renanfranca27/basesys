@@ -545,6 +545,22 @@ export const basesysApi = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+  deleteCliente: (id: string, idempotencyKey?: string) =>
+    reqBackend<{
+      ok: boolean;
+      idempotente?: boolean;
+      desativado_logicamente: boolean;
+      cliente: ClienteCentral;
+      vinculos_preservados: number;
+      assinaturas_preservadas?: number;
+      faturas_preservadas?: number;
+      sincronizacao?: { completa: boolean; pendentes: number; resultados: any[] };
+      reprocessavel?: boolean;
+      message?: string;
+    }>(`/api/basesys-admin/clientes/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: idempotencyKey ? { 'X-Idempotency-Key': idempotencyKey } : undefined,
+    }),
   deleteVinculo: (clienteId: string, vinculoId: string) =>
     reqBackend<{ ok: boolean }>(
       `/api/basesys-admin/clientes/${encodeURIComponent(clienteId)}/vinculos/${encodeURIComponent(vinculoId)}`,

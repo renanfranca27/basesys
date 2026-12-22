@@ -4,18 +4,15 @@ import {
   CheckIcon,
   EnvelopeIcon,
   LockClosedIcon,
-  UserIcon,
 } from '@heroicons/react/24/outline';
 import { basesysApi, type AdminUser } from '../../services/basesysApi';
 
 export type AuthView = 'login' | 'esqueci' | 'email_enviado' | 'redefinir' | 'senha_alterada';
 
 interface AdminAuthPagesProps {
-  precisaBootstrap: boolean;
   initialView?: AuthView;
   recoveryToken?: string;
   onAuthenticated: (admin: AdminUser) => void;
-  onBootstrapDone: () => void;
   onBackHome: () => void;
 }
 
@@ -72,15 +69,12 @@ function SuccessBadge() {
 }
 
 export default function AdminAuthPages({
-  precisaBootstrap,
   initialView = 'login',
   recoveryToken = '',
   onAuthenticated,
-  onBootstrapDone,
   onBackHome,
 }: AdminAuthPagesProps) {
   const [view, setView] = useState<AuthView>(initialView);
-  const [nome, setNome] = useState('');
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [manterConectado, setManterConectado] = useState(true);
@@ -95,10 +89,6 @@ export default function AdminAuthPages({
     setErro(null);
     setCarregando(true);
     try {
-      if (precisaBootstrap) {
-        await basesysApi.bootstrap({ nome, email, senha });
-        onBootstrapDone();
-      }
       const res = await basesysApi.login(email, senha);
       onAuthenticated(res.admin);
     } catch (err: any) {
@@ -341,34 +331,13 @@ export default function AdminAuthPages({
     <SplitAuthShell onBackHome={onBackHome}>
       <BaseSysLogoHeader />
       <h1 className="text-center text-2xl font-bold tracking-tight text-[#0F172A]">
-        {precisaBootstrap ? 'Configurar SuperAdmin' : 'Entrar'}
+        Entrar
       </h1>
       <p className="mt-1.5 text-center text-xs text-[#64748B]">
-        {precisaBootstrap
-          ? 'Crie o primeiro administrador da plataforma BaseSys'
-          : 'Acesse o painel de gestão da BaseSys'}
+        Acesse o painel de gestão da BaseSys
       </p>
 
       <form onSubmit={handleLogin} className="mt-6 space-y-4">
-        {precisaBootstrap && (
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-[#334155]">Nome completo</label>
-            <div className="flex overflow-hidden rounded-lg bg-[#F1F5F9] ring-1 ring-slate-200/80 focus-within:ring-2 focus-within:ring-[#1B3B9E]">
-              <input
-                type="text"
-                required
-                value={nome}
-                onChange={(e) => setNome(e.target.value)}
-                placeholder="Administrador Global"
-                className="flex-1 bg-transparent px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
-              />
-              <span className="flex w-11 shrink-0 items-center justify-center bg-[#1B3B9E] text-white">
-                <UserIcon className="h-4 w-4" />
-              </span>
-            </div>
-          </div>
-        )}
-
         <div>
           <label className="mb-1.5 block text-xs font-medium text-[#334155]">E-mail</label>
           <div className="flex overflow-hidden rounded-lg bg-[#F1F5F9] ring-1 ring-slate-200/80 focus-within:ring-2 focus-within:ring-[#1B3B9E]">
@@ -437,11 +406,7 @@ export default function AdminAuthPages({
           disabled={carregando}
           className="w-full rounded-lg bg-[#1B3B9E] py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#163185] disabled:opacity-60"
         >
-          {carregando
-            ? 'Entrando...'
-            : precisaBootstrap
-              ? 'Criar SuperAdmin e Entrar'
-              : 'Entrar no Sistema'}
+          {carregando ? 'Entrando...' : 'Entrar no Sistema'}
         </button>
       </form>
 
