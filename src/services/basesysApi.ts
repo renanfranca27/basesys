@@ -137,11 +137,51 @@ export interface ClienteVinculo {
   plano_nome?: string | null;
   ciclo_cobranca?: string | null;
   assinatura_status?: string | null;
+  assinatura_id?: string | null;
+  asaas_subscription_id?: string | null;
+  asaas_status?: string | null;
+  forma_pagamento?: string | null;
   valor_mensal?: number | null;
   valor_contratado?: number | null;
+  data_compra?: string | null;
+  pagamento_confirmado_em?: string | null;
+  ultima_renovacao_em?: string | null;
+  total_renovacoes?: number | null;
+  periodo_atual_inicio?: string | null;
+  periodo_atual_fim?: string | null;
   proximo_vencimento?: string | null;
+  data_expiracao?: string | null;
+  cancelado_em?: string | null;
+  ambiente?: string | null;
   max_usuarios?: number | null;
   modulos_slugs?: string[] | null;
+  estado_licenca?: string | null;
+  licenca_vigente?: boolean;
+  recorrencia_cancelada?: boolean;
+  provisionamento_pendente?: boolean;
+  expiracao_vigente_ymd?: string | null;
+}
+
+export interface AssinaturaDiretaResumo {
+  id: string;
+  sistema: string;
+  plano_nome?: string | null;
+  plano_codigo?: string | null;
+  ciclo_cobranca?: string | null;
+  status: string;
+  asaas_subscription_id?: string | null;
+  asaas_status?: string | null;
+  valor_mensal?: number | null;
+  valor_contratado?: number | null;
+  data_compra?: string | null;
+  pagamento_confirmado_em?: string | null;
+  proximo_vencimento?: string | null;
+  data_expiracao?: string | null;
+  estado_licenca?: string | null;
+  licenca_vigente?: boolean;
+  recorrencia_cancelada?: boolean;
+  provisionamento_pendente?: boolean;
+  expiracao_vigente_ymd?: string | null;
 }
 
 export interface ClienteCentral {
@@ -154,6 +194,7 @@ export interface ClienteCentral {
   observacoes?: string | null;
   ativo: boolean;
   vinculos?: ClienteVinculo[];
+  assinatura_direta?: AssinaturaDiretaResumo | null;
   criado_em?: string;
 }
 
@@ -207,7 +248,12 @@ export interface AssinaturaCentral {
   sync_estado?: string | null;
   sync_erro?: string | null;
   periodicidade?: string;
+  data_compra?: string | null;
+  pagamento_confirmado_em?: string | null;
   proximo_vencimento?: string | null;
+  data_expiracao?: string | null;
+  cancelado_em?: string | null;
+  ambiente?: string | null;
   criado_em?: string;
 }
 
@@ -221,6 +267,17 @@ export interface FaturaCentral {
   vencimento?: string | null;
   metodo?: string | null;
   pago_em?: string | null;
+  confirmado_em?: string | null;
+  recebido_em?: string | null;
+  estornado_em?: string | null;
+  valor_estornado?: number | null;
+  status_financeiro?: string | null;
+  asaas_subscription_id?: string | null;
+  asaas_payment_id?: string | null;
+  ambiente?: string | null;
+  assinatura_ambiente?: string | null;
+  plano_nome?: string | null;
+  ciclo_cobranca?: string | null;
   descricao?: string | null;
   gateway_id?: string | null;
   criado_em?: string;
@@ -516,6 +573,16 @@ export const basesysApi = {
       cliente: ClienteCentral;
       vinculos: ClienteVinculo[];
       assinaturas: AssinaturaCentral[];
+      periodos?: Array<{
+        id: string;
+        assinatura_id: string;
+        numero_periodo: number;
+        ciclo_cobranca: string;
+        data_inicio: string;
+        data_fim: string;
+        status: string;
+      }>;
+      faturas?: FaturaCentral[];
       auditoria: AuditoriaItem[];
     }>(`/api/basesys-admin/clientes/${encodeURIComponent(id)}/detalhes`),
   atualizarStatusVinculo: (clienteId: string, vinculoId: string, status: 'ativo' | 'suspenso') =>
@@ -629,16 +696,27 @@ export const basesysApi = {
     id: string,
     body: Partial<AssinaturaCentral> & {
       motivo?: string;
+      modo_cancelamento?: 'fim_do_periodo' | 'imediato';
+      revogar_imediato?: boolean;
       data_expiracao_licenca?: string;
       plano_id_reativacao?: string;
     },
     idempotencyKey?: string,
   ) =>
-    reqBackend<{ assinatura: AssinaturaCentral; nexa?: any }>(`/api/basesys-admin/assinaturas/${id}`, {
+    reqBackend<{ assinatura: AssinaturaCentral; modo_cancelamento?: string; acesso_mantido_ate?: string; nexa?: any }>(`/api/basesys-admin/assinaturas/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
       headers: idempotencyKey ? { 'x-idempotency-key': idempotencyKey } : undefined,
     }),
+  cancelarAssinaturaImediato: (id: string, motivo: string, idempotencyKey?: string) =>
+    reqBackend<{ ok: boolean; modo_cancelamento: 'imediato'; assinatura: AssinaturaCentral; sync_estado?: string }>(
+      `/api/basesys-admin/assinaturas/${encodeURIComponent(id)}/cancelar-imediato`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ motivo }),
+        headers: idempotencyKey ? { 'x-idempotency-key': idempotencyKey } : undefined,
+      },
+    ),
   reprocessarSyncAssinatura: (id: string, idempotencyKey?: string) =>
     reqBackend<{ ok: boolean; assinatura: AssinaturaCentral; idempotente?: boolean }>(
       `/api/basesys-admin/assinaturas/${encodeURIComponent(id)}/reprocessar-sync`,
@@ -659,6 +737,13 @@ export const basesysApi = {
 
   // Integração Oficial NexaERP V2 (Etapa B.1 — /api/basesys-admin/nexaerp-v2/*)
   getStatsCentral: () => reqBackend<Record<string, any>>('/api/basesys-admin/stats'),
+  getAnalytics: (params?: { periodo?: string; sistema?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.periodo) q.set('periodo', params.periodo);
+    if (params?.sistema) q.set('sistema', params.sistema);
+    const qs = q.toString();
+    return reqBackend<any>(`/api/basesys-admin/analytics${qs ? `?${qs}` : ''}`);
+  },
   getModulosCatalogo: () =>
     reqBackend<{ modulos: Array<{ id: string; slug: string; codigo: string; nome: string; descricao?: string; ativo?: boolean }> }>(
       '/api/basesys-admin/modulos-catalogo',
@@ -845,16 +930,98 @@ async function reqPublic<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export interface PlanoPublicoItem {
   id: string;
+  sistema?: string;
   codigo: string;
   nome: string;
   descricao: string | null;
   valor_mensal: number | string;
+  preco_mensal?: number;
   valor_anual: number | string | null;
+  preco_anual?: number | null;
   destaque: boolean;
   max_usuarios: number | null;
   recursos: string | null;
+  limites?: Record<string, any>;
   modulos_slugs: string[];
+  modulos_inclusos?: string[];
+  modulos_detalhes?: Array<{ id: string; slug: string; nome: string }>;
+  ciclos_disponiveis?: Array<'mensal' | 'anual'>;
   ordem: number;
+}
+
+export interface CadastroNexaPayload {
+  razao_social: string;
+  cnpj: string;
+  telefone: string;
+  cep: string;
+  rua: string;
+  numero: string;
+  complemento?: string;
+  bairro: string;
+  uf: string;
+  cidade: string;
+  responsavel_nome: string;
+  responsavel_cpf: string;
+  responsavel_email: string;
+  segmento_codigo: 'lojas' | 'mercados' | 'bares' | 'saloes';
+  plano_id: string;
+  ciclo_cobranca: 'mensal' | 'anual';
+}
+
+export interface CadastroNexaResponse {
+  checkout_id: string;
+  checkout_token: string;
+  status: string;
+  expira_em: string;
+  fatura_id: string;
+  assinatura_id: string;
+  valor: number;
+  ciclo_cobranca: 'mensal' | 'anual';
+  segmento_codigo: string;
+  plano: {
+    id: string;
+    nome: string;
+    descricao: string | null;
+    recursos: string | null;
+    max_usuarios: number | null;
+    limites?: Record<string, any>;
+  };
+  empresa: {
+    razao_social: string;
+    email: string;
+  };
+}
+
+export interface CheckoutNexaStatusResponse {
+  checkout_id: string;
+  sistema: 'nexaerp';
+  status: 'aguardando_pagamento' | 'pagamento_pendente' | 'pago' | 'expirado' | 'cancelado' | string;
+  fatura_status: string;
+  metodo_pagamento: 'pix' | 'cartao' | null;
+  valor: number;
+  ciclo_cobranca: 'mensal' | 'anual';
+  expira_em: string;
+  pago_em: string | null;
+  segmento_codigo?: string | null;
+  empresa: {
+    razao_social: string;
+    email: string;
+  };
+  plano: {
+    id: string;
+    nome: string;
+    descricao: string | null;
+    recursos: string | null;
+    max_usuarios: number | null;
+    limites?: Record<string, any>;
+  };
+  pix: {
+    copia_e_cola: string;
+    qr_code_base64: string | null;
+    expira_em: string | null;
+  } | null;
+  empresa_criada?: boolean;
+  nexaerp_url?: string;
 }
 
 export interface CadastroTramitePayload {
@@ -937,6 +1104,7 @@ export interface PagarCheckoutTramiteResponse {
   metodo: 'pix' | 'cartao';
   status: string;
   gateway_status?: string;
+  subscription_id?: string | null;
   payment_id: string;
   pix?: {
     copia_e_cola: string;
@@ -984,6 +1152,49 @@ export const basesysPublicApi = {
   ) =>
     reqPublic<PagarCheckoutTramiteResponse>(
       `/api/basesys-public/tramite/checkouts/${encodeURIComponent(checkoutId)}/pagar`,
+      {
+        method: 'POST',
+        headers: {
+          'X-Checkout-Token': checkoutToken,
+          'X-Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  criarCadastroNexa: (payload: CadastroNexaPayload) =>
+    reqPublic<CadastroNexaResponse>('/api/basesys-public/cadastros/nexaerp', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  consultarCheckoutNexa: (checkoutId: string, checkoutToken: string) =>
+    reqPublic<CheckoutNexaStatusResponse>(
+      `/api/basesys-public/nexaerp/checkouts/${encodeURIComponent(checkoutId)}`,
+      {
+        headers: { 'X-Checkout-Token': checkoutToken },
+      },
+    ),
+
+  pagarCheckoutNexa: (
+    checkoutId: string,
+    checkoutToken: string,
+    idempotencyKey: string,
+    payload:
+      | { metodo: 'pix' }
+      | {
+          metodo: 'cartao';
+          cartao: {
+            holderName: string;
+            number: string;
+            expiryMonth: string;
+            expiryYear: string;
+            ccv: string;
+          };
+        },
+  ) =>
+    reqPublic<PagarCheckoutTramiteResponse>(
+      `/api/basesys-public/nexaerp/checkouts/${encodeURIComponent(checkoutId)}/pagar`,
       {
         method: 'POST',
         headers: {

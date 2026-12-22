@@ -15,6 +15,8 @@ import {
 } from '../utils/cadastroValidation';
 
 interface TramiteCadastroPageProps {
+  initialPlanId?: string;
+  initialCiclo?: 'mensal' | 'anual';
   onBackHome: () => void;
   onGoToPagamento: (checkoutId: string) => void;
 }
@@ -51,6 +53,9 @@ function buildPlanSummary(plan: PlanoPublicoItem): string {
   if (plan.max_usuarios) {
     parts.push(`${plan.max_usuarios} ${plan.max_usuarios === 1 ? 'Usuário' : 'Usuários'}`);
   }
+  if (plan.limites?.max_processos) parts.push(`${plan.limites.max_processos} processos`);
+  if (plan.limites?.max_clientes) parts.push(`${plan.limites.max_clientes} clientes`);
+  if (plan.limites?.armazenamento_gb) parts.push(`${plan.limites.armazenamento_gb} GB`);
   if (plan.descricao && plan.descricao.trim()) {
     parts.push(plan.descricao.trim());
   } else if (Array.isArray(plan.modulos_slugs) && plan.modulos_slugs.length > 0) {
@@ -59,7 +64,12 @@ function buildPlanSummary(plan: PlanoPublicoItem): string {
   return parts.join(' • ') || 'Acesso completo ao escritório jurídico';
 }
 
-export function TramiteCadastroPage({ onBackHome, onGoToPagamento }: TramiteCadastroPageProps) {
+export function TramiteCadastroPage({
+  initialPlanId,
+  initialCiclo,
+  onBackHome,
+  onGoToPagamento,
+}: TramiteCadastroPageProps) {
   // Dados da Empresa
   const [razaoSocial, setRazaoSocial] = useState('');
   const [cnpj, setCnpj] = useState('');
@@ -93,9 +103,9 @@ export function TramiteCadastroPage({ onBackHome, onGoToPagamento }: TramiteCada
   const [emailError, setEmailError] = useState('');
 
   // Planos reais da BaseSys
-  const [isAnnual, setIsAnnual] = useState(false);
+  const [isAnnual, setIsAnnual] = useState(initialCiclo === 'anual');
   const [planos, setPlanos] = useState<PlanoPublicoItem[]>([]);
-  const [selectedPlanId, setSelectedPlanId] = useState('');
+  const [selectedPlanId, setSelectedPlanId] = useState(initialPlanId || '');
   const [planosLoading, setPlanosLoading] = useState(true);
   const [planosError, setPlanosError] = useState<string | null>(null);
 

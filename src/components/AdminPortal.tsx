@@ -34,7 +34,18 @@ export function AdminPortal({ onBackHome }: { onBackHome: () => void }) {
   const [recoveryToken] = useState(() => extractRecoveryToken());
 
   const [secao, setSecao] = useState<AdminSecao>('licencas');
+  const [configInitialSecao, setConfigInitialSecao] = useState<'geral' | 'planos' | 'integracoes' | undefined>(undefined);
+  const [licencasInitialStatus, setLicencasInitialStatus] = useState<string | undefined>(undefined);
   const [notificacoes, setNotificacoes] = useState(0);
+
+  const handleNavigate = (
+    destino: AdminSecao,
+    opts?: { configSecao?: 'geral' | 'planos' | 'integracoes'; licencasStatus?: string },
+  ) => {
+    setConfigInitialSecao(opts?.configSecao);
+    setLicencasInitialStatus(opts?.licencasStatus);
+    setSecao(destino);
+  };
 
   useEffect(() => {
     (async () => {
@@ -112,15 +123,28 @@ export function AdminPortal({ onBackHome }: { onBackHome: () => void }) {
     <AdminLayout
       user={user}
       secao={secao}
-      onSelectSecao={setSecao}
+      onSelectSecao={(s) => handleNavigate(s)}
       notificacoes={notificacoes}
       onLogout={handleLogout}
       onBackHome={onBackHome}
     >
-      {secao === 'licencas' && <LicencasPage nivel={nivel} onNotificacoes={setNotificacoes} />}
-      {secao === 'estatisticas' && <Estatisticas onNavigate={setSecao} />}
-      {secao === 'receitas' && <Receitas />}
-      {secao === 'gear' && <ConfiguracoesSistema nivel={nivel} />}
+      {secao === 'licencas' && (
+        <LicencasPage
+          nivel={nivel}
+          initialStatusFilter={licencasInitialStatus}
+          onNotificacoes={setNotificacoes}
+        />
+      )}
+      {secao === 'estatisticas' && (
+        <Estatisticas
+          nivel={nivel}
+          onNavigate={(s, opts) => handleNavigate(s, opts)}
+        />
+      )}
+      {secao === 'receitas' && <Receitas nivel={nivel} />}
+      {secao === 'gear' && (
+        <ConfiguracoesSistema nivel={nivel} initialSecao={configInitialSecao} />
+      )}
     </AdminLayout>
   );
 }

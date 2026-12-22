@@ -5,6 +5,9 @@ import {
   computeValorEfetivamentePagoFatura,
   formatCurrency,
   formatDateBR,
+  formatDateFortaleza,
+  formatDateTimeFortaleza,
+  isHomologacaoRegistro,
   getAdminCapabilities,
   mapFilaEmailStatusLabel,
   mapFormaPagamentoById,
@@ -73,6 +76,14 @@ type Empresa = EmpresaAdmin & {
   nexaEmpresaId?: string;
   syncEstado?: string | null;
   syncErro?: string | null;
+  dataCompraIso?: string | null;
+  pagamentoConfirmadoIso?: string | null;
+  dataExpiracaoIso?: string | null;
+  homologacao?: boolean;
+  estadoLicenca?: string | null;
+  licencaVigente?: boolean;
+  recorrenciaCancelada?: boolean;
+  provisionamentoPendente?: boolean;
 };
 
 type ModalType =
@@ -175,7 +186,15 @@ type EditFormState = {
   statusDetalhado: string;
 };
 
-export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminPlataformaNivel | null; onNotificacoes?: (n: number) => void }) {
+export default function LicencasPage({
+  nivel,
+  initialStatusFilter,
+  onNotificacoes,
+}: {
+  nivel?: AdminPlataformaNivel | null;
+  initialStatusFilter?: string;
+  onNotificacoes?: (n: number) => void;
+}) {
   const [selectedCard, setSelectedCard] = useState(0);
   const [notificacoes] = useState(0);
   useEffect(() => {
@@ -203,7 +222,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
         }
       })
       .catch(() => {});
-    return () => {
+  return () => {
       mounted = false;
     };
   }, []);
@@ -287,16 +306,35 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState("");
   const [searchTermFinanceiro, setSearchTermFinanceiro] = useState("");
-  const [statusFilter, setStatusFilter] = useState("todos");
+  const [statusFilter, setStatusFilter] = useState(initialStatusFilter || "todos");
   const [segmentoFilter] = useState("todos");
   const [produtoFilter, setProdutoFilter] = useState("todos");
   const [currentPage, setCurrentPage] = useState(1);
 
+  useEffect(() => {
+    if (initialStatusFilter) {
+      setStatusFilter(initialStatusFilter);
+      setCurrentPage(1);
+    }
+  }, [initialStatusFilter]);
+
   const [detalheCentral, setDetalheCentral] = useState<{
     cliente: ClienteCentral;
     vinculos: ClienteVinculo[];
+    assinaturas?: Array<Record<string, any>>;
+    periodos?: Array<{
+      id: string;
+      assinatura_id: string;
+      numero_periodo: number;
+      ciclo_cobranca: string;
+      data_inicio: string;
+      data_fim: string;
+      status: string;
+    }>;
     auditoria: AuditoriaItem[];
   } | null>(null);
+  const [motivoRevogacao, setMotivoRevogacao] = useState("");
+  const [mostrarFormRevogar, setMostrarFormRevogar] = useState(false);
   const [loadingCentral, setLoadingCentral] = useState(false);
   const [mostrarFormTramite, setMostrarFormTramite] = useState(false);
   const [planosTramite, setPlanosTramite] = useState<PlanoCentral[]>([]);
@@ -317,7 +355,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
     const timer = setTimeout(() => {
       setDebouncedSearchTerm(searchTerm);
     }, 200);
-    return () => clearTimeout(timer);
+  return () => clearTimeout(timer);
   }, [searchTerm]);
 
   const carregarBasePainel = useCallback(async () => {
@@ -371,7 +409,67 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
             })
           : Promise.resolve({ data: [], total: 0, totalPages: 1 });
 
-        const [centralRes, nexaRes] = await Promise.allSettled([centralPromise, nexaPromise]);
+        const [centralRes, nexaRes, assRes, fatRes] = await Promise.allSettled([
+          centralPromise,
+          nexaPromise,
+          basesysApi.getAssinaturas(),
+          basesysApi.getFaturas(),
+        ]);
+
+        const assinaturasCentral =
+          assRes.status === "fulfilled" && Array.isArray(assRes.value?.assinaturas)
+            ? assRes.value.assinaturas
+            : [];
+        const faturasCentral =
+          fatRes.status === "fulfilled" && Array.isArray(fatRes.value?.faturas)
+            ? fatRes.value.faturas
+            : [];
+
+        const assPorExt = new Map<string, any>();
+        assinaturasCentral.forEach((a: any) => {
+          const k = `${String(a.sistema || "").toLowerCase()}::${String(a.cliente_externo_id || "")}`;
+          if (!assPorExt.has(k)) assPorExt.set(k, a);
+        });
+        const fatPagaPorAss = new Map<string, any>();
+        faturasCentral.forEach((f: any) => {
+          if (f.assinatura_id && String(f.status || "").toLowerCase() === "pago") {
+            const k = String(f.assinatura_id);
+            if (!fatPagaPorAss.has(k)) fatPagaPorAss.set(k, f);
+          }
+        });
+        const resolveDatasVinculo = (v: ClienteVinculo | undefined, fallbackCriado?: string | null) => {
+          const k = v ? `${String(v.sistema).toLowerCase()}::${String(v.externo_id)}` : "";
+          const assMatch = k ? assPorExt.get(k) : null;
+          const fatPaga = assMatch ? fatPagaPorAss.get(String(assMatch.id)) : null;
+          const statusAssMatch = v?.assinatura_status || assMatch?.status || null;
+          const recorrenciaCancelada = Boolean(v?.recorrencia_cancelada || statusAssMatch === "cancelada");
+          const dataCompraIso =
+            v?.data_compra || assMatch?.data_compra || assMatch?.criado_em || v?.criado_em || fallbackCriado || null;
+          const pagamentoConfirmadoIso =
+            v?.pagamento_confirmado_em || assMatch?.pagamento_confirmado_em || fatPaga?.pago_em || null;
+          const proximaCobrancaIso = recorrenciaCancelada
+            ? null
+            : v?.proximo_vencimento || assMatch?.proximo_vencimento || null;
+          const dataExpiracaoIso =
+            v?.expiracao_vigente_ymd || v?.data_expiracao || assMatch?.data_expiracao || proximaCobrancaIso || null;
+          const homologacao =
+            isHomologacaoRegistro(v) || isHomologacaoRegistro(assMatch) || isHomologacaoRegistro(fatPaga);
+          return {
+            dataCompraIso,
+            pagamentoConfirmadoIso,
+            proximaCobrancaIso,
+            dataExpiracaoIso,
+            recorrenciaCancelada,
+            homologacao,
+            planoNomeMatch: assMatch?.plano_nome || null,
+            cicloMatch: assMatch?.ciclo_cobranca || null,
+            valorMatch: assMatch ? Number(assMatch.valor_mensal ?? assMatch.valor_contratado ?? 0) : 0,
+            statusAssMatch,
+            estadoLicencaMatch: v?.estado_licenca || null,
+            licencaVigenteMatch: v?.licenca_vigente ?? (statusAssMatch === "ativa"),
+            provisionamentoPendenteMatch: Boolean(v?.provisionamento_pendente || String(v?.externo_id || "").startsWith("pendente:") || v?.sync_estado === "pendente_sync"),
+          };
+        };
 
         const nexaRowsRaw =
           nexaRes.status === "fulfilled" && Array.isArray(nexaRes.value?.data)
@@ -405,35 +503,47 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
               if (segmento !== "todos" && (!nexaMatch || nexaMatch.segmentoCodigo !== segmento)) {
                 return;
               }
+              const nexaDatas = resolveDatasVinculo(nexaVinc, c.criado_em);
+              const estadoNexa =
+                nexaDatas.estadoLicencaMatch ||
+                (nexaDatas.statusAssMatch === "ativa"
+                  ? "ativa"
+                  : nexaDatas.statusAssMatch === "pendente"
+                    ? "pendente_pagamento"
+                    : nexaDatas.statusAssMatch === "suspensa"
+                      ? "suspensa"
+                      : nexaVinc.status === "ativo"
+                        ? "ativa"
+                        : "suspensa");
               unificados.push({
                 ...(nexaMatch || {
                   id: String(nexaVinc.externo_id),
                   nome: nexaVinc.externo_nome || c.nome,
                   nomeFantasia: c.razao_social ?? null,
                   cnpj: c.documento || "—",
-                  plano: `NEXAERP #${nexaVinc.externo_id}`,
+                  plano: nexaVinc.plano_nome || nexaDatas.planoNomeMatch || `NEXAERP #${nexaVinc.externo_id}`,
                   planoId: null,
-                  planoCodigo: null,
-                  cicloCobranca: null,
+                  planoCodigo: nexaVinc.plano_codigo ?? null,
+                  cicloCobranca: nexaVinc.ciclo_cobranca ?? nexaDatas.cicloMatch ?? null,
                   segmentoCodigo: "mercados",
                   segmentoNome: "NexaERP",
                   responsavel: c.nome,
                   responsavelCpf: "",
                   responsavelEmail: c.email || "",
                   email: c.email || "",
-                  status: nexaVinc.status === "ativo" ? "ativa" : "suspensa",
-                  statusNome: nexaVinc.status === "ativo" ? "Ativa" : "Suspensa",
+                  status: nexaVinc.status === "ativo" ? "ativa" : nexaDatas.statusAssMatch === "pendente" ? "pendente" : "suspensa",
+                  statusNome: nexaVinc.status === "ativo" ? "Ativa" : nexaDatas.statusAssMatch === "pendente" ? "Pendente" : "Suspensa",
                   statusDetalhado: null,
-                  dataCobranca: "—",
-                  proximaCobrancaIso: null,
-                  valor: "—",
-                  valorMensalNum: 0,
-                  valorContratadoNum: 0,
-                  assinaturaAtualId: null,
-                  assinaturaVigente: false,
-                  assinaturaStatus: null,
+                  dataCobranca: nexaDatas.recorrenciaCancelada ? "Recorrência cancelada" : formatDateFortaleza(nexaDatas.proximaCobrancaIso),
+                  proximaCobrancaIso: nexaDatas.proximaCobrancaIso,
+                  valor: nexaDatas.valorMatch > 0 ? formatCurrency(nexaDatas.valorMatch) : "—",
+                  valorMensalNum: nexaDatas.valorMatch,
+                  valorContratadoNum: nexaDatas.valorMatch,
+                  assinaturaAtualId: nexaVinc.assinatura_id ?? null,
+                  assinaturaVigente: Boolean(nexaDatas.licencaVigenteMatch),
+                  assinaturaStatus: nexaDatas.statusAssMatch,
                   licencaCodigo: null,
-                  licencaExpiraEm: null,
+                  licencaExpiraEm: nexaDatas.dataExpiracaoIso,
                   cor: cores[idx % cores.length],
                   createdAt: nexaVinc.criado_em || c.criado_em || "",
                   acessos: vinculos.length,
@@ -446,6 +556,18 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                 nexaEmpresaId: nexaMatch ? nexaMatch.id : String(nexaVinc.externo_id),
                 syncEstado: nexaVinc.sync_estado ?? null,
                 syncErro: nexaVinc.sync_erro ?? null,
+                dataCompraIso: nexaDatas.dataCompraIso,
+                pagamentoConfirmadoIso: nexaDatas.pagamentoConfirmadoIso,
+                dataExpiracaoIso: nexaDatas.dataExpiracaoIso,
+                proximaCobrancaIso: nexaDatas.recorrenciaCancelada ? null : (nexaMatch?.proximaCobrancaIso || nexaDatas.proximaCobrancaIso),
+                dataCobranca: nexaDatas.recorrenciaCancelada
+                  ? "Recorrência cancelada"
+                  : formatDateFortaleza(nexaMatch?.proximaCobrancaIso || nexaDatas.proximaCobrancaIso),
+                homologacao: nexaDatas.homologacao || isHomologacaoRegistro(c),
+                estadoLicenca: estadoNexa,
+                licencaVigente: Boolean(nexaDatas.licencaVigenteMatch),
+                recorrenciaCancelada: nexaDatas.recorrenciaCancelada,
+                provisionamentoPendente: nexaDatas.provisionamentoPendenteMatch,
               });
             });
             return;
@@ -460,22 +582,54 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
           const syncConsolidado = syncPendente
             ? syncPendente.sync_estado ?? null
             : vinculos.find((v) => v.sync_estado)?.sync_estado ?? null;
+          const valorTramiteSum = tramiteVinculos.reduce(
+            (acc, v) => acc + Number(v.valor_mensal ?? v.valor_contratado ?? 0),
+            0,
+          );
+          const assDireta = c.assinatura_direta || null;
+          const tramDatas = resolveDatasVinculo(firstTramite, c.criado_em);
+          const estadoCentral =
+            firstTramite?.estado_licenca ||
+            assDireta?.estado_licenca ||
+            tramDatas.estadoLicencaMatch ||
+            (c.ativo ? "ativa" : "suspensa");
+          const recorrenciaCancCentral = Boolean(
+            firstTramite?.recorrencia_cancelada || assDireta?.recorrencia_cancelada || tramDatas.recorrenciaCancelada,
+          );
+          const proxVencIsoCentral = recorrenciaCancCentral
+            ? null
+            : tramDatas.proximaCobrancaIso || assDireta?.proximo_vencimento || null;
+          const proxVencTramite = recorrenciaCancCentral
+            ? "Recorrência cancelada"
+            : proxVencIsoCentral
+              ? formatDateFortaleza(proxVencIsoCentral)
+              : "—";
+          const dataExpCentral =
+            tramDatas.dataExpiracaoIso || assDireta?.expiracao_vigente_ymd || assDireta?.data_expiracao || null;
+          const dataCompraCentral = tramDatas.dataCompraIso || assDireta?.data_compra || c.criado_em || null;
+          const pagamentoConfCentral = tramDatas.pagamentoConfirmadoIso || assDireta?.pagamento_confirmado_em || null;
           const planoLabelCentral =
             tramiteVinculos.length > 1
               ? `${tramiteVinculos.length} escritórios Trâmite`
               : firstTramite?.plano_nome
                 ? `${firstTramite.plano_nome} (#${firstTramite.externo_id})`
-                : vinculos.length > 0
-                  ? vinculos.map((v) => `${v.sistema.toUpperCase()} #${v.externo_id}`).join(" · ")
-                  : "Sem vínculo";
-
-          const valorTramiteSum = tramiteVinculos.reduce(
-            (acc, v) => acc + Number(v.valor_mensal ?? v.valor_contratado ?? 0),
-            0,
-          );
-          const proxVencTramite = firstTramite?.proximo_vencimento
-            ? formatDateBR(firstTramite.proximo_vencimento)
-            : "—";
+                : assDireta?.plano_nome
+                  ? `${assDireta.plano_nome} (Sem vínculo)`
+                  : vinculos.length > 0
+                    ? vinculos.map((v) => `${v.sistema.toUpperCase()} #${v.externo_id}`).join(" · ")
+                    : "Sem vínculo";
+          const valorCentral =
+            valorTramiteSum ||
+            tramDatas.valorMatch ||
+            Number(assDireta?.valor_mensal ?? assDireta?.valor_contratado ?? 0);
+          const statusRowCentral: StatusEmpresaCodigoV2 =
+            estadoCentral === "pendente_pagamento"
+              ? "pendente"
+              : estadoCentral === "suspensa" || estadoCentral === "expirada"
+                ? "suspensa"
+                : estadoCentral === "cancelada_imediata"
+                  ? "bloqueada"
+                  : statusCentral;
 
           unificados.push({
             id: c.id,
@@ -484,30 +638,34 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
             cnpj: c.documento || "—",
             plano: planoLabelCentral,
             planoId: null,
-            planoCodigo: firstTramite?.plano_codigo ?? null,
-            cicloCobranca: firstTramite?.ciclo_cobranca ?? null,
-            segmentoCodigo: tramiteVinculos.length > 0 ? "juridico" : "central",
+            planoCodigo: firstTramite?.plano_codigo ?? assDireta?.plano_codigo ?? null,
+            cicloCobranca: (firstTramite?.ciclo_cobranca ?? assDireta?.ciclo_cobranca ?? tramDatas.cicloMatch ?? null) as CicloCobrancaV2 | null,
+            segmentoCodigo: tramiteVinculos.length > 0 || assDireta?.sistema === "tramite" ? "juridico" : "central",
             segmentoNome:
               vinculos.length > 0
                 ? [...new Set(vinculos.map((v) => (v.sistema === "tramite" ? "Trâmite" : v.sistema === "nexaerp" ? "NexaERP" : v.sistema)))].join(" + ")
-                : "BaseSys Central",
+                : assDireta?.sistema === "tramite"
+                  ? "Trâmite"
+                  : assDireta?.sistema === "nexaerp"
+                    ? "NexaERP"
+                    : "BaseSys Central",
             responsavel: c.nome,
             responsavelCpf: "",
             responsavelEmail: c.email || "",
             email: c.email || "",
-            status: statusCentral,
+            status: statusRowCentral,
             statusNome: c.ativo ? "Ativa" : "Suspensa",
             statusDetalhado: null,
             dataCobranca: proxVencTramite,
-            proximaCobrancaIso: firstTramite?.proximo_vencimento ?? null,
-            valor: valorTramiteSum > 0 ? formatCurrency(valorTramiteSum) : "—",
-            valorMensalNum: valorTramiteSum,
-            valorContratadoNum: valorTramiteSum,
-            assinaturaAtualId: null,
-            assinaturaVigente: tramiteVinculos.some((v) => v.assinatura_status === "ativa"),
-            assinaturaStatus: firstTramite?.assinatura_status ?? null,
+            proximaCobrancaIso: proxVencIsoCentral,
+            valor: valorCentral > 0 ? formatCurrency(valorCentral) : "—",
+            valorMensalNum: valorCentral,
+            valorContratadoNum: valorCentral,
+            assinaturaAtualId: firstTramite?.assinatura_id ?? assDireta?.id ?? null,
+            assinaturaVigente: Boolean(firstTramite?.licenca_vigente ?? assDireta?.licenca_vigente ?? tramDatas.licencaVigenteMatch),
+            assinaturaStatus: firstTramite?.assinatura_status ?? assDireta?.status ?? tramDatas.statusAssMatch ?? null,
             licencaCodigo: null,
-            licencaExpiraEm: null,
+            licencaExpiraEm: dataExpCentral,
             cor: cores[idx % cores.length],
             createdAt: c.criado_em || "",
             centralId: c.id,
@@ -515,6 +673,14 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
             nexaEmpresaId: undefined,
             syncEstado: syncConsolidado,
             syncErro: syncPendente?.sync_erro ?? null,
+            dataCompraIso: dataCompraCentral,
+            pagamentoConfirmadoIso: pagamentoConfCentral,
+            dataExpiracaoIso: dataExpCentral,
+            homologacao: tramDatas.homologacao || isHomologacaoRegistro(c),
+            estadoLicenca: estadoCentral,
+            licencaVigente: Boolean(firstTramite?.licenca_vigente ?? assDireta?.licenca_vigente ?? tramDatas.licencaVigenteMatch),
+            recorrenciaCancelada: recorrenciaCancCentral,
+            provisionamentoPendente: Boolean(firstTramite?.provisionamento_pendente ?? assDireta?.provisionamento_pendente ?? tramDatas.provisionamentoPendenteMatch),
           });
         });
 
@@ -686,7 +852,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
         });
       }
     });
-    return () => {
+  return () => {
       active = false;
     };
   }, [carregarBasePainel]);
@@ -706,7 +872,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
         setLoading(false);
       },
     );
-    return () => {
+  return () => {
       active = false;
     };
   }, [carregarEmpresas, currentPage, debouncedSearchTerm, statusFilter, segmentoFilter, produtoFilter]);
@@ -826,22 +992,27 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
     }
   };
 
-  // KPIs prioritariamente do endpoint real GET /api/admin/stats
+  // KPIs unificados do backend (GET /api/basesys-admin/stats alinhado a /analytics)
   const totalEmpresas = stats?.totalEmpresas ?? empresas.length;
-  const licencasAtivas =
-    stats?.empresasAtivas ?? empresas.filter((e) => e.status === "ativa").length;
+  const licencasVigentes =
+    stats?.licencasVigentes ?? stats?.empresasAtivas ?? empresas.filter((e) => e.licencaVigente).length;
+  const assinantesRecorrentesAtivos = Number(stats?.assinantesAtivos ?? stats?.assinaturasAtivas ?? 0);
+  const cancelamentoAgendadoCount = Number(stats?.cancelamentoAgendado ?? 0);
+  const provisionamentoPendenteCount = Number(stats?.provisionamentoPendente ?? 0);
+  const solicitacoesPendentes =
+    stats?.solicitacoesPendentes ?? stats?.empresasPendentes ?? empresas.filter((e) => e.estadoLicenca === "pendente_pagamento").length;
   const mrrFormatted =
     stats?.mrrFormatted ??
     (stats?.mrr !== undefined
       ? formatCurrency(Number(stats.mrr))
       : formatCurrency(
           empresas
-            .filter((e) => e.status === "ativa")
+            .filter((e) => e.assinaturaStatus === "ativa")
             .reduce((acc, emp) => acc + emp.valorMensalNum, 0),
         ));
   const inadimplencia =
     stats?.inadimplencia ??
-    empresas.filter((e) => e.status === "bloqueada" || e.status === "suspensa").length;
+    empresas.filter((e) => e.estadoLicenca === "suspensa" || e.status === "bloqueada").length;
 
   const openModalWithReset = (type: ModalType, data: ModalData | null) => {
     setModalError(null);
@@ -1580,56 +1751,89 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
 
   const getStatusLabel = (status: string) => mapStatusEmpresaLabel(status);
 
+  const getLicencaBadgeMeta = (empresa: Empresa) => {
+    const est = empresa.estadoLicenca || empresa.status;
+    switch (est) {
+      case "cancelamento_agendado":
+        return { label: "Cancelamento de renovação agendado", bg: "bg-amber-50", text: "text-amber-800" };
+      case "pendente_pagamento":
+      case "pendente":
+        return { label: "Pendente de pagamento", bg: "bg-yellow-50", text: "text-yellow-800" };
+      case "expirada":
+        return { label: "Expirada", bg: "bg-gray-100", text: "text-gray-700" };
+      case "cancelada_imediata":
+        return { label: "Cancelada com bloqueio imediato", bg: "bg-red-50", text: "text-red-700" };
+      case "suspensa":
+        return { label: "Suspensa", bg: "bg-orange-50", text: "text-orange-700" };
+      case "ativa":
+        return { label: "Ativa", bg: "bg-green-50", text: "text-green-700" };
+      default:
+        return { label: getStatusLabel(empresa.status), ...getStatusColor(empresa.status) };
+    }
+  };
+
   return (
     <>
-      <div className="flex min-w-0 flex-1 flex-col gap-2 bg-[#ece6e6] p-2 sm:gap-4 sm:p-4">
-        {/* Card principal: tela de valores e métricas do Admin */}
-        <div className="flex w-full min-h-[180px] flex-col gap-4 rounded-lg bg-[#1E40AF] px-3 py-3 sm:px-5 sm:py-4 md:min-h-[160px] md:flex-row md:items-stretch md:justify-between">
+      <div className="flex min-w-0 flex-1 flex-col gap-4 bg-[#F6F8FB] p-4 sm:p-6">
+        {/* Card principal: Banner Dark Navy BaseSys (Referência visual aprovada) */}
+        <div className="flex w-full min-h-[160px] flex-col gap-4 rounded-2xl bg-[#1E2039] px-5 py-5 shadow-md sm:px-7 sm:py-6 md:flex-row md:items-center md:justify-between">
           <div className="flex flex-1 flex-col">
-            <div className="mb-1.5 flex items-center gap-2.5">
-              <img src="/escudo.svg" alt="Escudo" className="h-6 w-6" />
-              <span className="text-[11px] font-semibold uppercase tracking-widest text-white/80">
+            <div className="mb-1.5 flex items-center gap-2">
+              <img src="/escudo.svg" alt="Escudo" className="h-5 w-5 opacity-80" />
+              <span className="text-[11px] font-semibold uppercase tracking-widest text-slate-300/90">
                 Administração do Sistema
               </span>
             </div>
 
-            <h1 className="mb-5 text-[22px] font-bold tracking-tight text-white">
+            <h1 className="mb-5 text-2xl font-bold tracking-tight text-white">
               Gestão de Licenças
             </h1>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <div className="flex flex-col gap-1 rounded-lg px-3 py-2">
-                <span className="text-[11px] font-medium text-white/70">Total de Empresas</span>
-                <span className="text-[22px] font-bold leading-none text-white">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-slate-300/80">Total de Empresas</span>
+                <span className="text-2xl font-bold leading-none text-white">
                   {totalEmpresas}
                 </span>
               </div>
 
-              <div className="flex flex-col gap-1 rounded-lg px-3 py-2">
-                <span className="text-[11px] font-medium text-white/70">Licenças Ativas</span>
-                <span className="text-[22px] font-bold leading-none text-green-400">
-                  {licencasAtivas}
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-slate-300/80">Licenças Vigentes</span>
+                <span className="text-2xl font-bold leading-none text-emerald-400">
+                  {licencasVigentes}
+                </span>
+                <span className="text-[10px] text-slate-300/75">
+                  {assinantesRecorrentesAtivos} recorrente(s) ativa(s)
+                  {cancelamentoAgendadoCount > 0 ? ` · ${cancelamentoAgendadoCount} canc. agendado` : ""}
+                  {provisionamentoPendenteCount > 0 ? ` · ${provisionamentoPendenteCount} provis. pend.` : ""}
                 </span>
               </div>
 
-              <div className="flex flex-col gap-1 rounded-lg px-3 py-2">
-                <span className="text-[11px] font-medium text-white/70">MRR Atual</span>
-                <span className="text-[20px] font-bold leading-none text-white sm:text-[22px]">
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-slate-300/80">Solicitações Pendentes</span>
+                <span className="text-2xl font-bold leading-none text-amber-400">
+                  {solicitacoesPendentes}
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-slate-300/80">MRR Estimado</span>
+                <span className="text-2xl font-bold leading-none text-white">
                   {mrrFormatted}
                 </span>
               </div>
 
-              <div className="flex flex-col gap-1 rounded-lg px-3 py-2">
-                <span className="text-[11px] font-medium text-white/70">Inadimplência</span>
-                <span className="text-[22px] font-bold leading-none text-red-400">
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-slate-300/80">Inadimplência</span>
+                <span className="text-2xl font-bold leading-none text-[#F97316]">
                   {inadimplencia}
                 </span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center justify-center opacity-25 md:justify-end md:pl-6">
-            <img src="/escudo.svg" alt="" className="w-24 sm:w-28 md:w-30" />
+          <div className="hidden items-center justify-end opacity-20 md:flex md:pl-6">
+            <img src="/escudo.svg" alt="" className="w-24" />
           </div>
         </div>
 
@@ -1675,7 +1879,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
             {infoCards.map((card, index) => {
               const IconComponent = card.icon;
               const isSelected = selectedCard === index;
-              return (
+  return (
                 <button
                   key={card.name}
                   type="button"
@@ -1788,46 +1992,71 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                   className="max-h-96 overflow-x-auto overflow-y-auto sm:max-h-72"
                   style={{ scrollbarGutter: "stable" }}
                 >
-                  <table className="w-full min-w-[780px]">
+                  <table className="w-full min-w-[1120px] text-sm">
                     <thead className="sticky top-0 z-10 border-b border-gray-200 bg-gray-50">
                       <tr>
-                        <th className="px-6 py-4 text-left font-semibold text-gray-700">
+                        <th className="px-4 py-3.5 text-left text-xs font-semibold text-gray-600">
                           Empresa
                         </th>
-                        <th className="px-6 py-4 text-left font-semibold text-gray-700">
+                        <th className="px-4 py-3.5 text-left text-xs font-semibold text-gray-600">
                           Plano
                         </th>
-                        <th className="px-6 py-4 text-left font-semibold text-gray-700">
+                        <th className="px-4 py-3.5 text-left text-xs font-semibold text-gray-600">
                           Responsável
                         </th>
-                        <th className="px-6 py-4 text-left font-semibold text-gray-700">
+                        <th className="px-4 py-3.5 text-left text-xs font-semibold text-gray-600">
                           Status
                         </th>
-                        <th className="px-6 py-4 text-left font-semibold text-gray-700">
+                        <th className="px-4 py-3.5 text-left text-xs font-semibold text-gray-600">
+                          Compra (Fortaleza)
+                        </th>
+                        <th className="px-4 py-3.5 text-left text-xs font-semibold text-gray-600">
+                          Confirmação
+                        </th>
+                        <th className="px-4 py-3.5 text-left text-xs font-semibold text-gray-600">
                           Próx. Cobrança
                         </th>
-                        <th className="px-6 py-4 text-center font-semibold text-gray-700">
+                        <th className="px-4 py-3.5 text-left text-xs font-semibold text-gray-600">
+                          Expiração
+                        </th>
+                        <th className="px-4 py-3.5 text-center text-xs font-semibold text-gray-600">
                           Ações
                         </th>
                       </tr>
                     </thead>
                     <tbody>
                       {empresas.map((empresa) => {
-                        const statusColor = getStatusColor(empresa.status);
                         return (
                           <tr
                             key={empresa.id}
                             className="border-b border-gray-100 transition hover:bg-gray-50"
                           >
-                            <td className="px-6 py-4">
+                            <td className="px-4 py-3.5">
                               <div className="flex items-center gap-3">
                                 <div
-                                  className={`${empresa.cor} flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white`}
+                                  className={`${empresa.cor} flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white`}
                                 >
                                   {getInitials(empresa.nome)}
                                 </div>
                                 <div>
-                                  <p className="font-semibold text-gray-900">{empresa.nome}</p>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <p className="font-semibold text-gray-900">{empresa.nome}</p>
+                                    {empresa.vinculos?.some((v) => v.sistema === "nexaerp") && (
+                                      <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                                        NexaERP
+                                      </span>
+                                    )}
+                                    {empresa.vinculos?.some((v) => v.sistema === "tramite") && (
+                                      <span className="rounded bg-purple-50 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700">
+                                        Trâmite
+                                      </span>
+                                    )}
+                                    {empresa.homologacao && (
+                                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                        Homologação
+                                      </span>
+                                    )}
+                                  </div>
                                   <p className="text-xs font-light text-gray-500">
                                     {empresa.cnpj || "—"}
                                   </p>
@@ -1835,7 +2064,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                               </div>
                             </td>
 
-                            <td className="px-6 py-4 font-medium text-gray-700">
+                            <td className="px-4 py-3.5 font-medium text-gray-700">
                               <p>{empresa.plano}</p>
                               {empresa.cicloCobranca && (
                                 <p className="text-xs font-light text-gray-500">
@@ -1845,7 +2074,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                               )}
                             </td>
 
-                            <td className="px-6 py-4">
+                            <td className="px-4 py-3.5">
                               <div>
                                 <p className="font-medium text-gray-900">
                                   {empresa.responsavel}
@@ -1856,54 +2085,79 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                               </div>
                             </td>
 
-                            <td className="px-6 py-4">
-                              <div className="flex flex-col items-start gap-1">
-                                <span
-                                  className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm font-medium ${statusColor.bg} ${statusColor.text}`}
-                                >
-                                  {empresa.status === "ativa" && (
-                                    <CheckCircleIcon className="h-4 w-4 text-green-500" />
-                                  )}
-                                  {empresa.status === "inativa" && (
-                                    <XCircleIcon className="h-4 w-4 text-gray-500" />
-                                  )}
-                                  {empresa.status === "bloqueada" && (
-                                    <XCircleIcon className="h-4 w-4 text-red-500" />
-                                  )}
-                                  {empresa.status === "suspensa" && (
-                                    <PauseCircleIcon className="h-4 w-4 text-orange-500" />
-                                  )}
-                                  {empresa.status === "pendente" && (
-                                    <ClockIcon className="h-4 w-4 text-yellow-500" />
-                                  )}
-                                  <span>{getStatusLabel(empresa.status)}</span>
-                                </span>
-                                {empresa.syncEstado && (
-                                  <span
-                                    title={empresa.syncErro || undefined}
-                                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                      empresa.syncEstado === "sincronizado"
-                                        ? "bg-emerald-50 text-emerald-700"
-                                        : empresa.syncEstado === "pendente_sync" || empresa.syncEstado === "pendente"
-                                          ? "bg-amber-50 text-amber-700"
-                                          : "bg-red-50 text-red-700"
-                                    }`}
-                                  >
-                                    {empresa.syncEstado === "sincronizado"
-                                      ? "Sincronizado"
-                                      : empresa.syncEstado === "pendente_sync" || empresa.syncEstado === "pendente"
-                                        ? "Pendente Sync"
-                                        : "Erro Sync"}
-                                  </span>
-                                )}
-                              </div>
+                            <td className="px-4 py-3.5">
+                              {(() => {
+                                const badgeMeta = getLicencaBadgeMeta(empresa);
+                                return (
+                                  <div className="flex flex-col items-start gap-1">
+                                    <span
+                                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${badgeMeta.bg} ${badgeMeta.text}`}
+                                    >
+                                      {empresa.estadoLicenca === "ativa" && (
+                                        <CheckCircleIcon className="h-3.5 w-3.5 shrink-0 text-green-500" />
+                                      )}
+                                      {empresa.estadoLicenca === "cancelamento_agendado" && (
+                                        <ClockIcon className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                                      )}
+                                      {(empresa.estadoLicenca === "expirada" || empresa.estadoLicenca === "cancelada_imediata") && (
+                                        <XCircleIcon className="h-3.5 w-3.5 shrink-0 text-red-500" />
+                                      )}
+                                      {empresa.estadoLicenca === "suspensa" && (
+                                        <PauseCircleIcon className="h-3.5 w-3.5 shrink-0 text-orange-500" />
+                                      )}
+                                      {(empresa.estadoLicenca === "pendente_pagamento" || (!empresa.estadoLicenca && empresa.status === "pendente")) && (
+                                        <ClockIcon className="h-3.5 w-3.5 shrink-0 text-yellow-600" />
+                                      )}
+                                      <span>{badgeMeta.label}</span>
+                                    </span>
+                                    {empresa.provisionamentoPendente && (
+                                      <span
+                                        title={empresa.syncErro || undefined}
+                                        className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700"
+                                      >
+                                        Sincronização pendente
+                                      </span>
+                                    )}
+                                    {!empresa.provisionamentoPendente && empresa.syncEstado && (
+                                      <span
+                                        title={empresa.syncErro || undefined}
+                                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                          empresa.syncEstado === "sincronizado"
+                                            ? "bg-emerald-50 text-emerald-700"
+                                            : empresa.syncEstado === "pendente_sync" || empresa.syncEstado === "pendente"
+                                              ? "bg-amber-50 text-amber-700"
+                                              : "bg-red-50 text-red-700"
+                                        }`}
+                                      >
+                                        {empresa.syncEstado === "sincronizado"
+                                          ? "Sincronizado"
+                                          : empresa.syncEstado === "pendente_sync" || empresa.syncEstado === "pendente"
+                                            ? "Sincronização pendente"
+                                            : "Erro Sync"}
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </td>
 
-                            <td className="px-6 py-4 font-light text-gray-700">
+                            <td className="px-4 py-3.5 text-xs text-gray-700 whitespace-nowrap">
+                              {formatDateTimeFortaleza(empresa.dataCompraIso || empresa.createdAt)}
+                            </td>
+
+                            <td className="px-4 py-3.5 text-xs text-gray-700 whitespace-nowrap">
+                              {formatDateTimeFortaleza(empresa.pagamentoConfirmadoIso)}
+                            </td>
+
+                            <td className="px-4 py-3.5 text-xs text-gray-700 whitespace-nowrap">
                               {empresa.dataCobranca}
                             </td>
 
-                            <td className="px-6 py-4">
+                            <td className="px-4 py-3.5 text-xs text-gray-700 whitespace-nowrap">
+                              {formatDateFortaleza(empresa.dataExpiracaoIso || empresa.licencaExpiraEm)}
+                            </td>
+
+                            <td className="px-4 py-3.5">
                               <div className="flex justify-center gap-1.5">
                                 <button
                                   type="button"
@@ -1981,7 +2235,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                       {empresas.length === 0 && (
                         <tr>
                           <td
-                            colSpan={6}
+                            colSpan={9}
                             className="px-6 py-8 text-center text-sm text-gray-500"
                           >
                             Nenhuma empresa encontrada.
@@ -2134,7 +2388,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                         const codigo = (fatura.status_fatura?.codigo || "aberta").toLowerCase();
                         const statusColor = getStatusColor(codigo);
                         const podeCancelar = codigo === "aberta" || codigo === "vencida";
-                        return (
+  return (
                           <tr
                             key={fatura.id}
                             className="border-b border-gray-200 transition hover:bg-gray-50"
@@ -2316,7 +2570,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                         ).toLowerCase();
                         const podeEstornar =
                           pgStatusCode === "aprovado" || pgStatusCode === "pago";
-                        return (
+  return (
                           <tr key={pg.id} className="border-b border-gray-100">
                             <td className="px-4 py-2.5 text-gray-800">
                               {pg.empresa?.razao_social || pg.empresa_id}
@@ -2445,7 +2699,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                     <tbody>
                       {pedidos.map((ped) => {
                         const pedStatus = (ped.status || "").toLowerCase();
-                        return (
+  return (
                           <tr key={ped.id} className="border-b border-gray-100">
                             <td className="px-4 py-2.5">
                               <p className="font-mono text-xs text-gray-800">
@@ -2608,7 +2862,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                         const jobStatus = (job.status || "").toUpperCase();
                         const podeReenviar =
                           jobStatus === "FAILED" || jobStatus === "DEAD_LETTER";
-                        return (
+  return (
                           <tr key={job.id} className="border-b border-gray-100">
                             <td className="px-4 py-2.5">
                               <p className="font-medium text-gray-900">
@@ -2809,7 +3063,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                           const stCode = (ass.status_assinatura?.codigo || "").toLowerCase();
                           const vigente = ["trial", "ativa", "inadimplente"].includes(stCode);
                           const podeCancelar = stCode !== "cancelada" && stCode !== "expirada";
-                          return (
+  return (
                             <div
                               key={ass.id}
                               className="flex flex-col gap-2 rounded-lg border border-gray-200 p-3 sm:flex-row sm:items-center sm:justify-between"
@@ -4214,7 +4468,7 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                         {(() => {
                           const valorEfetivo =
                             computeValorEfetivamentePagoFatura(faturaDetalhe);
-                          return (
+  return (
                             <>
                               {formatCurrency(Number(faturaDetalhe.valor_total || 0))} /{" "}
                               {valorEfetivo != null ? formatCurrency(valorEfetivo) : "—"}
@@ -4347,6 +4601,168 @@ export default function LicencasPage({ nivel, onNotificacoes }: { nivel?: AdminP
                       <strong className="text-gray-900">{detalheCentral.cliente.email || "—"}</strong>
                     </div>
                   </div>
+                  {/* Datas da Contratação (Horário de Fortaleza) */}
+                  {(() => {
+                    const firstV = detalheCentral.vinculos?.[0];
+                    const ehHomol = isHomologacaoRegistro(detalheCentral.cliente) || isHomologacaoRegistro(firstV);
+  return (
+                      <div className="rounded-lg border border-blue-100 bg-blue-50/40 p-3 text-xs space-y-2">
+                        <div className="flex items-center justify-between">
+                          <h4 className="font-bold uppercase tracking-wide text-blue-900">
+                            Datas da Contratação (Horário de Fortaleza)
+                          </h4>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              ehHomol ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"
+                            }`}
+                          >
+                            {ehHomol ? "Homologação (Sandbox)" : "Produção"}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                          <div>
+                            <p className="text-[11px] text-gray-500">Compra</p>
+                            <p className="font-semibold text-gray-900">
+                              {formatDateTimeFortaleza(firstV?.data_compra || detalheCentral.cliente.criado_em)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[11px] text-gray-500">Confirmação Pgto.</p>
+                            <p className="font-semibold text-gray-900">
+                              {formatDateTimeFortaleza(firstV?.pagamento_confirmado_em)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[11px] text-gray-500">Renovação</p>
+                            <p className="font-semibold text-gray-900">
+                              {firstV?.ultima_renovacao_em
+                                ? formatDateTimeFortaleza(firstV.ultima_renovacao_em)
+                                : `${firstV?.total_renovacoes || 0} renov.`}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[11px] text-gray-500">Próxima Cobrança</p>
+                            <p className="font-semibold text-gray-900">
+                              {firstV?.recorrencia_cancelada || firstV?.assinatura_status === "cancelada"
+                                ? "Sem próxima cobrança"
+                                : formatDateFortaleza(firstV?.proximo_vencimento)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[11px] text-gray-500">Expiração do Plano</p>
+                            <p className="font-semibold text-gray-900">
+                              {formatDateFortaleza(firstV?.data_expiracao || firstV?.proximo_vencimento)}
+                            </p>
+                          </div>
+                        </div>
+                        {firstV?.asaas_subscription_id && (
+                          <p className="pt-1 text-[11px] text-blue-800">
+                            Assinatura Asaas: <strong className="font-mono">{firstV.asaas_subscription_id}</strong>
+                            {firstV.asaas_status ? ` · Status Asaas: ${firstV.asaas_status}` : ""}
+                          </p>
+                        )}
+                        {Array.isArray(detalheCentral.periodos) && detalheCentral.periodos.length > 0 && (
+                          <div className="pt-2 border-t border-blue-100 space-y-1">
+                            <p className="text-[10px] font-bold uppercase text-blue-800">Histórico de Períodos</p>
+                            {detalheCentral.periodos.slice(0, 5).map((per) => (
+                              <div key={per.id} className="flex items-center justify-between text-[11px] text-gray-700">
+                                <span>
+                                  Período #{per.numero_periodo} ({per.ciclo_cobranca})
+                                </span>
+                                <span>
+                                  {formatDateFortaleza(per.data_inicio)} → {formatDateFortaleza(per.data_fim)} ·{" "}
+                                  <strong className="capitalize">{per.status}</strong>
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {caps.canManageAssinaturas && firstV?.assinatura_id && firstV.estado_licenca !== "cancelada_imediata" && (
+                          <div className="pt-2 border-t border-blue-100 space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {firstV.assinatura_status !== "cancelada" && (
+                                <button
+                                  type="button"
+                                  disabled={submitting}
+                                  onClick={async () => {
+                                    setSubmitting(true);
+                                    setModalError(null);
+                                    try {
+                                      await basesysApi.updateAssinatura(firstV.assinatura_id!, {
+                                        status: "cancelada",
+                                        modo_cancelamento: "fim_do_periodo",
+                                      });
+                                      const res = await basesysApi.getClienteDetalhes(detalheCentral.cliente.id);
+                                      setDetalheCentral(res);
+                                      carregarDadosPainel();
+                                    } catch (err: any) {
+                                      setModalError(err?.message || "Erro ao cancelar renovação.");
+                                    } finally {
+                                      setSubmitting(false);
+                                    }
+                                  }}
+                                  className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                                >
+                                  Cancelar renovação (manter acesso até expiração)
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={submitting}
+                                onClick={() => setMostrarFormRevogar((prev) => !prev)}
+                                className="rounded border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                              >
+                                Cancelar imediatamente e revogar acesso
+                              </button>
+                            </div>
+                            {mostrarFormRevogar && (
+                              <div className="flex flex-col gap-2 rounded border border-red-200 bg-red-50/60 p-2.5">
+                                <input
+                                  type="text"
+                                  value={motivoRevogacao}
+                                  onChange={(e) => setMotivoRevogacao(e.target.value)}
+                                  placeholder="Motivo obrigatório da revogação imediata (mín. 5 caracteres)"
+                                  className="rounded border border-red-200 bg-white px-2.5 py-1.5 text-xs text-gray-800"
+                                />
+                                <div className="flex justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => { setMostrarFormRevogar(false); setMotivoRevogacao(""); }}
+                                    className="rounded border border-gray-300 bg-white px-2.5 py-1 text-[11px] text-gray-700"
+                                  >
+                                    Voltar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={submitting || motivoRevogacao.trim().length < 5}
+                                    onClick={async () => {
+                                      setSubmitting(true);
+                                      setModalError(null);
+                                      try {
+                                        await basesysApi.cancelarAssinaturaImediato(firstV.assinatura_id!, motivoRevogacao.trim());
+                                        setMostrarFormRevogar(false);
+                                        setMotivoRevogacao("");
+                                        const res = await basesysApi.getClienteDetalhes(detalheCentral.cliente.id);
+                                        setDetalheCentral(res);
+                                        carregarDadosPainel();
+                                      } catch (err: any) {
+                                        setModalError(err?.message || "Erro ao revogar acesso imediatamente.");
+                                      } finally {
+                                        setSubmitting(false);
+                                      }
+                                    }}
+                                    className="rounded bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                                  >
+                                    Confirmar revogação imediata
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                   <div>
                     <div className="mb-2 flex items-center justify-between">
                       <h4 className="text-xs font-bold uppercase text-gray-500">Produtos Vinculados</h4>

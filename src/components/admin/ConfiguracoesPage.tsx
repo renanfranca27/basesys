@@ -165,7 +165,7 @@ const secoes = [
   {
     id: "integracoes",
     titulo: "Integrações",
-    subtitulo: "Gateway Asaas",
+    subtitulo: "Gateways de pagamento",
     icon: PuzzlePieceIcon,
   },
 ] as const;
@@ -213,13 +213,40 @@ const ASAAS_WEBHOOK_PATH = "https://basesys-api.shardweb.app/api/basesys-admin/w
 
 type SegmentoState = Record<SegmentoCodigoV2, { disponivel: boolean; manutencao: boolean }>;
 
+type ProdutoPlanoId = "nexaerp" | "tramite";
+
+const PRODUTOS_PLANOS: Array<{ id: ProdutoPlanoId; nome: string; subtitulo: string }> = [
+  { id: "nexaerp", nome: "NexaERP", subtitulo: "Varejo, Mercados, Bares e Salões" },
+  { id: "tramite", nome: "Trâmite", subtitulo: "Gestão Jurídica e Escritórios" },
+];
+
+const LIMITES_CAMPOS_POR_PRODUTO: Record<
+  ProdutoPlanoId,
+  Array<{ key: string; label: string; placeholder: string; suffix?: string }>
+> = {
+  nexaerp: [
+    { key: "max_notas_mes", label: "Máx. Notas/mês", placeholder: "Ex: 500" },
+    { key: "max_lojas", label: "Máx. Lojas/Filiais", placeholder: "Ex: 3" },
+    { key: "max_produtos", label: "Máx. Produtos", placeholder: "Ex: 5000" },
+  ],
+  tramite: [
+    { key: "max_processos", label: "Máx. Processos", placeholder: "Ex: 200" },
+    { key: "max_clientes", label: "Máx. Clientes", placeholder: "Ex: 500" },
+    { key: "armazenamento_gb", label: "Armazenamento (GB)", placeholder: "Ex: 20", suffix: "GB" },
+  ],
+};
+
 type PlanoItem = {
   id: string;
+  sistema: ProdutoPlanoId;
   codigo: string;
   nome: string;
+  descricao: string;
   precoMensal: number;
-  precoAnual: number;
+  precoAnual: number | null;
+  ordem: number;
   maxUsuarios: number | null;
+  limites: Record<string, any>;
   ativo: boolean;
   destaque: boolean;
   recursos: string[];
@@ -227,7 +254,7 @@ type PlanoItem = {
   moduloNomes: string[];
 };
 
-const parsePlanoAdminToItem = (p: PlanoAdminV2): PlanoItem => {
+const parsePlanoAdminToItem = (p: PlanoAdminV2, fallbackSistema: ProdutoPlanoId = "nexaerp"): PlanoItem => {
   const recursos =
     typeof p.recursos === "string"
       ? String(p.recursos)
@@ -245,13 +272,25 @@ const parsePlanoAdminToItem = (p: PlanoAdminV2): PlanoItem => {
     .map((pm: any) => pm.modulo?.nome || pm.modulo?.slug || "")
     .filter(Boolean);
 
+  const sistemaRaw = String(p.sistema || fallbackSistema).toLowerCase();
+  const sistema: ProdutoPlanoId = sistemaRaw === "tramite" ? "tramite" : "nexaerp";
+  const valorAnualRaw = p.valor_anual ?? p.preco_anual;
+  const precoAnual =
+    valorAnualRaw !== null && valorAnualRaw !== undefined && String(valorAnualRaw) !== ""
+      ? Number(valorAnualRaw)
+      : null;
+
   return {
     id: p.id,
+    sistema,
     codigo: p.codigo,
     nome: p.nome,
-    precoMensal: Number(p.preco_mensal || 0),
-    precoAnual: Number(p.preco_anual || 0),
+    descricao: p.descricao ? String(p.descricao) : "",
+    precoMensal: Number(p.valor_mensal ?? p.preco_mensal ?? 0),
+    precoAnual: precoAnual !== null && Number.isFinite(precoAnual) ? precoAnual : null,
+    ordem: Number(p.ordem ?? 0) || 0,
     maxUsuarios: p.max_usuarios ?? null,
+    limites: p.limites && typeof p.limites === "object" && !Array.isArray(p.limites) ? p.limites : {},
     ativo: Boolean(p.ativo),
     destaque: Boolean(p.destaque),
     recursos,
@@ -260,8 +299,48 @@ const parsePlanoAdminToItem = (p: PlanoAdminV2): PlanoItem => {
   };
 };
 
-const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }) => {
-  const [secaoAtiva, setSecaoAtiva] = useState<SecaoId>("geral");
+const formatLimitesBadges = (sistema: ProdutoPlanoId, limites: Record<string, any>): string[] => {
+  const campos = LIMITES_CAMPOS_POR_PRODUTO[sistema] || [];
+  const badges: string[] = [];
+  for (const c of campos) {
+    const val = limites?.[c.key];
+    if (val !== undefined && val !== null && String(val).trim() !== "") {
+      const labelCurto = c.label.replace(/^Máx\.\s*/i, "");
+      badges.push(c.suffix ? `${val} ${c.suffix}` : `${val} ${labelCurto}`);
+    }
+  }
+  return badges;
+};
+
+const buildLimitesPayload = (
+  sistema: ProdutoPlanoId,
+  draft: Record<string, string>,
+): Record<string, number> => {
+  const out: Record<string, number> = {};
+  for (const campo of LIMITES_CAMPOS_POR_PRODUTO[sistema]) {
+    const raw = (draft[campo.key] || "").trim().replace(",", ".");
+    if (!raw) continue;
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num < 0) {
+      throw new Error(`Valor inválido para ${campo.label}.`);
+    }
+    out[campo.key] = num;
+  }
+  return out;
+};
+
+const ConfiguracoesSistema = ({
+  nivel,
+  initialSecao,
+}: {
+  nivel?: AdminPlataformaNivel | null;
+  initialSecao?: SecaoId;
+}) => {
+  const [secaoAtiva, setSecaoAtiva] = useState<SecaoId>(initialSecao || "geral");
+
+  useEffect(() => {
+    if (initialSecao) setSecaoAtiva(initialSecao);
+  }, [initialSecao]);
   const [salvoSucesso, setSalvoSucesso] = useState(false);
   const [erroSalvar, setErroSalvar] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -310,15 +389,22 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
     saloes: { disponivel: true, manutencao: false },
   });
 
-  // Planos & Catálogo de Módulos
+  // Planos & Catálogo de Módulos (separados por produto dentro de Configurações > Planos)
+  const [produtoPlanos, setProdutoPlanos] = useState<ProdutoPlanoId>("nexaerp");
   const [planos, setPlanos] = useState<PlanoItem[]>([]);
+  const [precoDrafts, setPrecoDrafts] = useState<Record<string, string>>({});
+  const [planosCarregando, setPlanosCarregando] = useState(false);
   const [modulosCatalogo, setModulosCatalogo] = useState<ModuloCatalogoV2[]>([]);
 
   // Modal de criar plano
   const [mostrarModalPlano, setMostrarModalPlano] = useState(false);
   const [novoPlanoNome, setNovoPlanoNome] = useState("");
+  const [novoPlanoDescricao, setNovoPlanoDescricao] = useState("");
   const [novoPlanoPreco, setNovoPlanoPreco] = useState("");
+  const [novoPlanoPrecoAnual, setNovoPlanoPrecoAnual] = useState("");
+  const [novoPlanoOrdem, setNovoPlanoOrdem] = useState("0");
   const [novoPlanoMaxUsuarios, setNovoPlanoMaxUsuarios] = useState("");
+  const [novoPlanoLimites, setNovoPlanoLimites] = useState<Record<string, string>>({});
   const [novoPlanoPopular, setNovoPlanoPopular] = useState(false);
   const [novoPlanoRecursos, setNovoPlanoRecursos] = useState("");
   const [novoPlanoModuloIds, setNovoPlanoModuloIds] = useState<string[]>([]);
@@ -326,8 +412,12 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
   // Modal de editar plano
   const [modalEditarPlano, setModalEditarPlano] = useState<PlanoItem | null>(null);
   const [editPlanoNome, setEditPlanoNome] = useState("");
+  const [editPlanoDescricao, setEditPlanoDescricao] = useState("");
   const [editPlanoPreco, setEditPlanoPreco] = useState("");
+  const [editPlanoPrecoAnual, setEditPlanoPrecoAnual] = useState("");
+  const [editPlanoOrdem, setEditPlanoOrdem] = useState("0");
   const [editPlanoMaxUsuarios, setEditPlanoMaxUsuarios] = useState("");
+  const [editPlanoLimites, setEditPlanoLimites] = useState<Record<string, string>>({});
   const [editPlanoAtivo, setEditPlanoAtivo] = useState(true);
   const [editPlanoPopular, setEditPlanoPopular] = useState(false);
   const [editPlanoRecursos, setEditPlanoRecursos] = useState("");
@@ -353,7 +443,10 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
 
   // Integrações (exclusivo Asaas na BaseSys — gestão restrita ao SuperAdmin)
   const isSuperAdmin = (nivel ?? adminNivel) === "superadmin";
+  const [gatewayAba, setGatewayAba] = useState<"asaas" | "mercadopago" | "stripe">("asaas");
+  const [walletIdAsaas, setWalletIdAsaas] = useState<string>("");
   const [sandboxAtivo, setSandboxAtivo] = useState<boolean>(true);
+  const [sandboxSalvoCred, setSandboxSalvoCred] = useState<boolean | null>(null);
   const [apiKeyConfigurada, setApiKeyConfigurada] = useState<boolean>(false);
   const [apiKeyMascarada, setApiKeyMascarada] = useState<string | null>(null);
   const [webhookConfigurado, setWebhookConfigurado] = useState<boolean>(false);
@@ -363,7 +456,6 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
   const [novaApiKeyAsaas, setNovaApiKeyAsaas] = useState<string>("");
   const [novoWebhookToken, setNovoWebhookToken] = useState<string>("");
   const [salvandoAsaas, setSalvandoAsaas] = useState<boolean>(false);
-  const [transientTestKey, setTransientTestKey] = useState<string>("");
   const [validacaoGateway, setValidacaoGateway] = useState<{
     valido?: boolean;
     erro?: string;
@@ -373,22 +465,50 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
   const [testandoGateway, setTestandoGateway] = useState<boolean>(false);
   const [feedbackMensagem, setFeedbackMensagem] = useState<string>("");
 
+  const carregarPlanosProduto = useCallback(async (sistema: ProdutoPlanoId) => {
+    setPlanosCarregando(true);
+    try {
+      const [planosRes, modulosRes] = await Promise.allSettled([
+        api.planos.listAdmin(sistema),
+        api.modelos.listarCatalogo(sistema),
+      ]);
+      if (planosRes.status === "fulfilled" && Array.isArray(planosRes.value)) {
+        const mapped = planosRes.value.map((p) => parsePlanoAdminToItem(p, sistema));
+        setPlanos(mapped);
+        const drafts: Record<string, string> = {};
+        for (const p of mapped) {
+          drafts[p.id] = p.precoMensal.toFixed(2).replace(".", ",");
+        }
+        setPrecoDrafts(drafts);
+      } else if (planosRes.status === "rejected") {
+        setErroSalvar(planosRes.reason?.message || `Erro ao carregar planos de ${sistema}.`);
+      }
+      if (modulosRes.status === "fulfilled" && Array.isArray(modulosRes.value)) {
+        setModulosCatalogo(modulosRes.value);
+      }
+    } finally {
+      setPlanosCarregando(false);
+    }
+  }, []);
+
   const carregarTudo = useCallback(async () => {
     setLoading(true);
     setErroSalvar(null);
 
-    const [cfgRes, planosRes, modulosRes] = await Promise.allSettled([
+    const [cfgRes] = await Promise.allSettled([
       api.admin.getConfiguracoes(),
-      api.planos.listAdmin(),
-      api.modelos.listarCatalogo(),
     ]);
 
     const errs: string[] = [];
+    let asaasCredLoaded = false;
 
     if (isSuperAdmin) {
       try {
         const asaasInfo = await basesysApi.getAsaasCredenciais();
-        setSandboxAtivo(asaasInfo.ambiente !== "producao");
+        const isSandbox = asaasInfo.ambiente !== "producao";
+        asaasCredLoaded = true;
+        setSandboxAtivo(isSandbox);
+        setSandboxSalvoCred(isSandbox);
         setApiKeyConfigurada(Boolean(asaasInfo.api_key_configurada));
         setApiKeyMascarada(asaasInfo.api_key_mascarada);
         setWebhookConfigurado(Boolean(asaasInfo.webhook_token_configurado));
@@ -426,21 +546,14 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
         }));
       }
       if (cfg.gateway_pagamento) {
-        setSandboxAtivo(Boolean(cfg.gateway_pagamento.sandbox));
-        setApiKeyConfigurada(Boolean(cfg.gateway_pagamento.apiKeyConfigurada));
+        setWalletIdAsaas(String(cfg.gateway_pagamento.walletId || ""));
+        if (!asaasCredLoaded) {
+          setSandboxAtivo(Boolean(cfg.gateway_pagamento.sandbox));
+          setApiKeyConfigurada(Boolean(cfg.gateway_pagamento.apiKeyConfigurada));
+        }
       }
     } else if (cfgRes.status === "rejected") {
       errs.push(cfgRes.reason?.message || "Erro ao carregar configurações.");
-    }
-
-    if (planosRes.status === "fulfilled" && Array.isArray(planosRes.value)) {
-      setPlanos(planosRes.value.map(parsePlanoAdminToItem));
-    } else if (planosRes.status === "rejected") {
-      errs.push(planosRes.reason?.message || "Erro ao carregar planos.");
-    }
-
-    if (modulosRes.status === "fulfilled" && Array.isArray(modulosRes.value)) {
-      setModulosCatalogo(modulosRes.value);
     }
 
     if (errs.length > 0) {
@@ -448,11 +561,15 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
     }
 
     setLoading(false);
-  }, []);
+  }, [isSuperAdmin]);
 
   useEffect(() => {
     carregarTudo();
   }, [carregarTudo]);
+
+  useEffect(() => {
+    void carregarPlanosProduto(produtoPlanos);
+  }, [produtoPlanos, carregarPlanosProduto]);
 
   const parsePriceInput = (raw: string): number => {
     const cleaned = raw
@@ -483,6 +600,22 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
       return;
     }
 
+    let cleanAnnualPrice: number | null = null;
+    if (novoPlanoPrecoAnual.trim()) {
+      const parsedAnnual = parsePriceInput(novoPlanoPrecoAnual);
+      if (Number.isNaN(parsedAnnual) || parsedAnnual < 0) {
+        setErroSalvar("Preço anual inválido.");
+        return;
+      }
+      cleanAnnualPrice = parsedAnnual;
+    }
+
+    const ordemNum = novoPlanoOrdem.trim() ? Number.parseInt(novoPlanoOrdem.trim(), 10) : 0;
+    if (!Number.isFinite(ordemNum)) {
+      setErroSalvar("Ordem de exibição inválida.");
+      return;
+    }
+
     const recursosArray = novoPlanoRecursos
       .split("\n")
       .map((r) => r.trim())
@@ -493,37 +626,59 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
       : undefined;
 
     try {
+      const limitesPayload = buildLimitesPayload(produtoPlanos, novoPlanoLimites);
       await api.planos.create({
+        sistema: produtoPlanos,
         nome: novoPlanoNome.trim(),
+        descricao: novoPlanoDescricao.trim() || null,
         precoMensal: cleanPrice,
+        precoAnual: cleanAnnualPrice,
+        ordem: ordemNum,
         recursos: recursosArray.join("\n"),
         ativo: true,
         destaque: novoPlanoPopular,
+        limites: limitesPayload,
         ...(Number.isFinite(maxUsersNum) ? { maxUsuarios: maxUsersNum } : {}),
         ...(novoPlanoModuloIds.length > 0 ? { moduloIds: novoPlanoModuloIds } : {}),
       });
 
-      const refreshed = await api.planos.listAdmin();
-      setPlanos(refreshed.map(parsePlanoAdminToItem));
+      await carregarPlanosProduto(produtoPlanos);
 
       setNovoPlanoNome("");
+      setNovoPlanoDescricao("");
       setNovoPlanoPreco("");
+      setNovoPlanoPrecoAnual("");
+      setNovoPlanoOrdem("0");
       setNovoPlanoMaxUsuarios("");
+      setNovoPlanoLimites({});
       setNovoPlanoPopular(false);
       setNovoPlanoRecursos("");
       setNovoPlanoModuloIds([]);
       setMostrarModalPlano(false);
       setSalvoSucesso(true);
     } catch (err: any) {
-      setErroSalvar(err?.message || "Erro ao criar plano no Backend V2.");
+      setErroSalvar(err?.message || "Erro ao criar plano na BaseSys.");
     }
   };
 
   const handleAbrirModalEditarPlano = (plano: PlanoItem) => {
     setModalEditarPlano(plano);
     setEditPlanoNome(plano.nome);
+    setEditPlanoDescricao(plano.descricao || "");
     setEditPlanoPreco(plano.precoMensal.toFixed(2).replace(".", ","));
+    setEditPlanoPrecoAnual(
+      plano.precoAnual !== null && plano.precoAnual !== undefined
+        ? plano.precoAnual.toFixed(2).replace(".", ",")
+        : "",
+    );
+    setEditPlanoOrdem(String(plano.ordem ?? 0));
     setEditPlanoMaxUsuarios(plano.maxUsuarios ? String(plano.maxUsuarios) : "");
+    const limDraft: Record<string, string> = {};
+    for (const c of LIMITES_CAMPOS_POR_PRODUTO[plano.sistema]) {
+      const val = plano.limites?.[c.key];
+      limDraft[c.key] = val !== undefined && val !== null ? String(val) : "";
+    }
+    setEditPlanoLimites(limDraft);
     setEditPlanoAtivo(plano.ativo);
     setEditPlanoPopular(plano.destaque);
     setEditPlanoRecursos(plano.recursos.join("\n"));
@@ -545,6 +700,22 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
       return;
     }
 
+    let cleanAnnualPrice: number | null = null;
+    if (editPlanoPrecoAnual.trim()) {
+      const parsedAnnual = parsePriceInput(editPlanoPrecoAnual);
+      if (Number.isNaN(parsedAnnual) || parsedAnnual < 0) {
+        setErroSalvar("Preço anual inválido.");
+        return;
+      }
+      cleanAnnualPrice = parsedAnnual;
+    }
+
+    const ordemNum = editPlanoOrdem.trim() ? Number.parseInt(editPlanoOrdem.trim(), 10) : 0;
+    if (!Number.isFinite(ordemNum)) {
+      setErroSalvar("Ordem de exibição inválida.");
+      return;
+    }
+
     const recursosArray = editPlanoRecursos
       .split("\n")
       .map((r) => r.trim())
@@ -555,21 +726,22 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
       : null;
 
     try {
+      const limitesPayload = buildLimitesPayload(modalEditarPlano.sistema, editPlanoLimites);
       await api.planos.update(modalEditarPlano.id, {
         nome: editPlanoNome.trim(),
+        descricao: editPlanoDescricao.trim() || null,
         precoMensal: cleanPrice,
+        precoAnual: cleanAnnualPrice,
+        ordem: ordemNum,
         recursos: recursosArray.join("\n"),
         ativo: editPlanoAtivo,
         destaque: editPlanoPopular,
         maxUsuarios: maxUsersNum,
+        limites: limitesPayload,
+        modulos_slugs: editPlanoModuloIds,
       });
 
-      await api.planos.atualizarModulos(modalEditarPlano.id, {
-        moduloIds: editPlanoModuloIds,
-      });
-
-      const refreshed = await api.planos.listAdmin();
-      setPlanos(refreshed.map(parsePlanoAdminToItem));
+      await carregarPlanosProduto(produtoPlanos);
       setModalEditarPlano(null);
       setSalvoSucesso(true);
     } catch (err: any) {
@@ -596,8 +768,7 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
       await api.planos.update(modalRecurso.plano.id, {
         recursos: novosRecursos.join("\n"),
       });
-      const refreshed = await api.planos.listAdmin();
-      setPlanos(refreshed.map(parsePlanoAdminToItem));
+      await carregarPlanosProduto(produtoPlanos);
       setNovoRecursoTexto("");
       setModalRecurso(null);
       setSalvoSucesso(true);
@@ -616,12 +787,43 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
       await api.planos.update(plano.id, {
         destaque: !plano.destaque,
       });
-      const refreshed = await api.planos.listAdmin();
-      setPlanos(refreshed.map(parsePlanoAdminToItem));
+      await carregarPlanosProduto(produtoPlanos);
     } catch (err: any) {
       setErroSalvar(
-        err?.message || "Erro ao atualizar destaque do plano via PATCH /api/planos/:id.",
+        err?.message || "Erro ao atualizar destaque do plano.",
       );
+    }
+  };
+
+  const handleSalvarPrecoRapido = async (plano: PlanoItem, novoPreco: number) => {
+    if (!canEditPlanos) {
+      setErroSalvar("Seu nível de acesso não permite alterar preços de planos.");
+      return;
+    }
+    const safePrice = Math.max(0, Number(novoPreco.toFixed(2)));
+    if (!Number.isFinite(safePrice)) {
+      setErroSalvar("Preço mensal inválido.");
+      return;
+    }
+    setPrecoDrafts((prev) => ({
+      ...prev,
+      [plano.id]: safePrice.toFixed(2).replace(".", ","),
+    }));
+    if (Math.abs(safePrice - plano.precoMensal) < 0.001) return;
+    setErroSalvar(null);
+    try {
+      await api.planos.update(plano.id, { precoMensal: safePrice });
+      setPlanos((prev) =>
+        prev.map((p) => (p.id === plano.id ? { ...p, precoMensal: safePrice } : p)),
+      );
+      setSalvoSucesso(true);
+      setTimeout(() => setSalvoSucesso(false), 3000);
+    } catch (err: any) {
+      setPrecoDrafts((prev) => ({
+        ...prev,
+        [plano.id]: plano.precoMensal.toFixed(2).replace(".", ","),
+      }));
+      setErroSalvar(err?.message || "Erro ao atualizar preço do plano.");
     }
   };
 
@@ -635,8 +837,7 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
 
     try {
       await api.planos.delete(planoId);
-      const refreshed = await api.planos.listAdmin();
-      setPlanos(refreshed.map(parsePlanoAdminToItem));
+      await carregarPlanosProduto(produtoPlanos);
       setSalvoSucesso(true);
     } catch (err: any) {
       setErroSalvar(err?.message || "Erro ao desativar plano.");
@@ -657,6 +858,7 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
         ...(novaApiKeyAsaas.trim() ? { api_key: novaApiKeyAsaas.trim() } : {}),
         ...(novoWebhookToken.trim() ? { webhook_token: novoWebhookToken.trim() } : {}),
       });
+      setSandboxSalvoCred(res.ambiente !== "producao");
       setApiKeyConfigurada(Boolean(res.api_key_configurada));
       setApiKeyMascarada(res.api_key_mascarada);
       setWebhookConfigurado(Boolean(res.webhook_token_configurado));
@@ -681,9 +883,10 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
     setTestandoGateway(true);
     setFeedbackMensagem("");
     try {
+      const chaveDigitada = novaApiKeyAsaas.trim();
       const res = await api.admin.testarGateway({
         gateway: "asaas",
-        ...(transientTestKey.trim() ? { api_key: transientTestKey.trim() } : {}),
+        ...(chaveDigitada ? { api_key: chaveDigitada } : {}),
         sandbox: sandboxAtivo,
       });
 
@@ -725,11 +928,36 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
         gateway_pagamento: {
           ativo: "asaas",
           sandbox: sandboxAtivo,
+          walletId: walletIdAsaas.trim(),
         },
       });
 
       const res = await api.admin.salvarConfiguracoes(payload);
-      if (res?.message) {
+
+      const deveSalvarCredAsaas =
+        secaoAtiva === "integracoes" &&
+        isSuperAdmin &&
+        (Boolean(novaApiKeyAsaas.trim()) ||
+          Boolean(novoWebhookToken.trim()) ||
+          (sandboxSalvoCred !== null && sandboxAtivo !== sandboxSalvoCred));
+
+      if (deveSalvarCredAsaas) {
+        const credRes = await basesysApi.saveAsaasCredenciais({
+          ambiente: sandboxAtivo ? "sandbox" : "producao",
+          ...(novaApiKeyAsaas.trim() ? { api_key: novaApiKeyAsaas.trim() } : {}),
+          ...(novoWebhookToken.trim() ? { webhook_token: novoWebhookToken.trim() } : {}),
+        });
+        setSandboxSalvoCred(credRes.ambiente !== "producao");
+        setApiKeyConfigurada(Boolean(credRes.api_key_configurada));
+        setApiKeyMascarada(credRes.api_key_mascarada);
+        setWebhookConfigurado(Boolean(credRes.webhook_token_configurado));
+        setWebhookMascarado(credRes.webhook_token_mascarado);
+        setOrigemCredenciais(credRes.origem);
+        setAtualizadoEmCred(credRes.atualizado_em);
+        setNovaApiKeyAsaas("");
+        setNovoWebhookToken("");
+        setFeedbackMensagem("Configurações e credenciais Asaas salvas com criptografia AES-256-GCM.");
+      } else if (res?.message) {
         setFeedbackMensagem(res.message);
       }
       setSalvoSucesso(true);
@@ -1013,119 +1241,256 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
 
               {/* PLANOS */}
               {secaoAtiva === "planos" && (
-                <Card>
-                  <CardHeader className="flex flex-row items-center justify-between space-y-0">
-                    <CardTitle className="flex items-center gap-2">
-                      <CreditCardIcon className="w-5 h-5 text-gray-500" />
-                      Planos de Assinatura
-                    </CardTitle>
-                    {canEditPlanos && (
-                      <button
-                        type="button"
-                        onClick={() => setMostrarModalPlano(true)}
-                        className="flex items-center gap-1.5 text-sm font-medium text-blue-600 hover:text-blue-700 cursor-pointer"
-                      >
-                        <PlusIcon className="w-4 h-4" />
-                        Criar Plano
-                      </button>
-                    )}
-                  </CardHeader>
-                  <CardContent>
-                    {planos.length === 0 ? (
-                      <p className="py-8 text-center text-sm text-gray-500">
-                        {loading
-                          ? "Carregando planos do Backend V2..."
-                          : "Nenhum plano encontrado em GET /api/planos/admin/todos."}
-                      </p>
-                    ) : (
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                        {planos.map((plano) => (
+                <div className="space-y-5">
+                  {/* Cabeçalho separado em card branco */}
+                  <div className="rounded-2xl border border-gray-100 bg-white px-6 py-5 shadow-sm space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="flex items-center gap-3.5">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#1592E6] text-white shadow-sm">
+                          <CreditCardIcon className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <h2 className="text-lg font-bold text-[#102A43] leading-tight">
+                            Planos de Assinatura
+                          </h2>
+                          <p className="text-xs text-gray-400">
+                            Defina os preços e recursos disponíveis.
+                          </p>
+                        </div>
+                      </div>
+                      {canEditPlanos && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNovoPlanoLimites({});
+                            setNovoPlanoModuloIds([]);
+                            setMostrarModalPlano(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1592E6] hover:bg-[#0e7bc7] px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors cursor-pointer"
+                        >
+                          <PlusIcon className="w-4 h-4 stroke-[2.5]" />
+                          Criar Plano
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Divisão entre produtos (NexaERP | Trâmite) */}
+                    <div className="grid grid-cols-2 gap-2 rounded-xl bg-gray-100 p-1">
+                      {PRODUTOS_PLANOS.map((prod) => {
+                        const ativo = produtoPlanos === prod.id;
+                        return (
+                          <button
+                            key={prod.id}
+                            type="button"
+                            onClick={() => setProdutoPlanos(prod.id)}
+                            className={`rounded-lg px-4 py-2 text-left transition-all cursor-pointer ${
+                              ativo
+                                ? "bg-white text-[#1592E6] shadow-sm ring-1 ring-[#1592E6]/25"
+                                : "text-gray-600 hover:text-gray-900"
+                            }`}
+                          >
+                            <p className="text-sm font-bold">{prod.nome}</p>
+                            <p className="text-[11px] text-gray-400">{prod.subtitulo}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Cards flutuantes dos planos */}
+                  {planosCarregando ? (
+                    <div className="rounded-2xl border border-gray-100 bg-white py-10 text-center text-sm text-gray-500 shadow-sm">
+                      Carregando planos de {produtoPlanos === "tramite" ? "Trâmite" : "NexaERP"}...
+                    </div>
+                  ) : planos.length === 0 ? (
+                    <div className="rounded-2xl border border-gray-100 bg-white py-10 text-center text-sm text-gray-500 shadow-sm">
+                      Nenhum plano cadastrado para {produtoPlanos === "tramite" ? "Trâmite" : "NexaERP"}.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-stretch">
+                      {planos.map((plano) => {
+                        const limitesBadges = formatLimitesBadges(plano.sistema, plano.limites);
+                        const recursosLower = plano.recursos.map((r) => r.toLowerCase());
+                        const extraLimites: string[] = [];
+                        if (
+                          plano.maxUsuarios &&
+                          !recursosLower.some((r) => r.includes("usuário") || r.includes("usuario"))
+                        ) {
+                          extraLimites.push(
+                            plano.maxUsuarios === 1
+                              ? "1 Usuário"
+                              : `${plano.maxUsuarios} Usuários`,
+                          );
+                        }
+                        for (const badge of limitesBadges) {
+                          if (!recursosLower.some((r) => r.includes(badge.toLowerCase()))) {
+                            extraLimites.push(badge);
+                          }
+                        }
+                        const itensExibidos = [...extraLimites, ...plano.recursos];
+                        const draftVal =
+                          precoDrafts[plano.id] ?? plano.precoMensal.toFixed(2).replace(".", ",");
+
+                        return (
                           <div
                             key={plano.id}
-                            className={`relative rounded-xl border overflow-hidden flex flex-col ${
-                              plano.destaque
-                                ? "border-blue-400 ring-1 ring-blue-400"
-                                : "border-gray-200"
+                            className={`relative rounded-2xl bg-white shadow-md overflow-hidden flex flex-col border transition-shadow hover:shadow-lg ${
+                              plano.destaque ? "border-[#1592E6]" : "border-gray-100"
                             } ${!plano.ativo ? "opacity-60" : ""}`}
                           >
                             {plano.destaque && (
-                              <div className="bg-blue-500 text-white text-[11px] font-semibold text-center py-1">
+                              <div className="bg-[#1592E6] text-white text-[11px] font-bold uppercase tracking-wider text-center py-1.5">
                                 MAIS POPULAR
                               </div>
                             )}
                             <div className="p-5 flex flex-col flex-1">
                               <div className="flex items-center justify-between gap-2">
-                                <p className="font-semibold text-gray-900">{plano.nome}</p>
+                                <p className="text-lg font-bold text-[#102A43] truncate">
+                                  {plano.nome}
+                                </p>
                                 {!plano.ativo && (
-                                  <span className="rounded bg-gray-200 px-2 py-0.5 text-[10px] font-semibold text-gray-700">
+                                  <span className="rounded bg-gray-200 px-2 py-0.5 text-[10px] font-semibold text-gray-700 shrink-0">
                                     INATIVO
                                   </span>
                                 )}
                               </div>
-                              <p className="text-2xl font-bold text-gray-900 mt-1">
-                                {formatCurrency(plano.precoMensal)}
-                                <span className="text-sm font-normal text-gray-400"> /mês</span>
-                              </p>
-                              <p className="text-xs text-gray-400">
-                                Anual: {formatCurrency(plano.precoAnual)}
-                                {plano.maxUsuarios ? ` · Até ${plano.maxUsuarios} usuários` : ""}
-                              </p>
 
-                              {plano.moduloNomes.length > 0 && (
-                                <div className="mt-3 flex flex-wrap gap-1">
-                                  {plano.moduloNomes.map((nomeMod) => (
-                                    <span
-                                      key={nomeMod}
-                                      className="rounded bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700"
+                              {/* Preço inline editável com setas */}
+                              <div className="mt-2.5 flex items-center gap-1.5">
+                                <span className="text-sm font-bold text-[#102A43]">R$</span>
+                                <input
+                                  type="text"
+                                  aria-label={`Preço mensal ${plano.nome}`}
+                                  disabled={!canEditPlanos}
+                                  value={draftVal}
+                                  onChange={(e) =>
+                                    setPrecoDrafts((prev) => ({
+                                      ...prev,
+                                      [plano.id]: e.target.value,
+                                    }))
+                                  }
+                                  onBlur={() => {
+                                    const parsed = parsePriceInput(draftVal);
+                                    if (!Number.isNaN(parsed) && parsed >= 0) {
+                                      void handleSalvarPrecoRapido(plano, parsed);
+                                    } else {
+                                      setPrecoDrafts((prev) => ({
+                                        ...prev,
+                                        [plano.id]: plano.precoMensal.toFixed(2).replace(".", ","),
+                                      }));
+                                    }
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.currentTarget.blur();
+                                    }
+                                  }}
+                                  className="w-24 bg-transparent text-xl font-extrabold text-[#1592E6] focus:outline-none focus:bg-blue-50/70 rounded px-0.5 tabular-nums disabled:opacity-70"
+                                />
+                                {canEditPlanos && (
+                                  <div className="flex flex-col -space-y-0.5 text-[#102A43]">
+                                    <button
+                                      type="button"
+                                      aria-label={`Aumentar preço ${plano.nome}`}
+                                      onClick={() => {
+                                        const cur = parsePriceInput(draftVal);
+                                        const base = Number.isNaN(cur) ? plano.precoMensal : cur;
+                                        void handleSalvarPrecoRapido(plano, base + 1);
+                                      }}
+                                      className="p-0.5 hover:text-[#1592E6] cursor-pointer"
                                     >
-                                      {nomeMod}
-                                    </span>
-                                  ))}
-                                </div>
+                                      <ChevronUpIcon className="w-3.5 h-3.5 stroke-[2.5]" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label={`Diminuir preço ${plano.nome}`}
+                                      onClick={() => {
+                                        const cur = parsePriceInput(draftVal);
+                                        const base = Number.isNaN(cur) ? plano.precoMensal : cur;
+                                        void handleSalvarPrecoRapido(plano, Math.max(0, base - 1));
+                                      }}
+                                      className="p-0.5 hover:text-[#1592E6] cursor-pointer"
+                                    >
+                                      <ChevronDownIcon className="w-3.5 h-3.5 stroke-[2.5]" />
+                                    </button>
+                                  </div>
+                                )}
+                                <span className="text-xs text-gray-400 ml-0.5">/mês</span>
+                              </div>
+
+                              {plano.precoAnual !== null && plano.precoAnual > 0 && (
+                                <p className="text-[11px] text-gray-400 mt-0.5">
+                                  Anual: {formatCurrency(plano.precoAnual)}
+                                </p>
                               )}
 
-                              <p className="text-[11px] font-semibold text-gray-400 mt-4 mb-2 tracking-wide">
-                                RECURSOS INCLUÍDOS · {plano.recursos.length} itens
-                              </p>
+                              {/* Cabeçalho de Recursos */}
+                              <div className="mt-4 mb-2.5 flex items-center justify-between">
+                                <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">
+                                  RECURSOS INCLUSOS
+                                </span>
+                                <span className="text-[11px] font-semibold text-gray-400">
+                                  {itensExibidos.length} itens
+                                </span>
+                              </div>
+
                               <ul className="space-y-2 flex-1">
-                                {plano.recursos.map((r, i) => (
+                                {itensExibidos.map((r, i) => (
                                   <li
                                     key={i}
-                                    className="flex items-center gap-2 text-sm text-gray-600"
+                                    className="flex items-start gap-2.5 text-xs font-medium text-gray-700"
                                   >
-                                    <CheckIcon className="w-4 h-4 text-emerald-500 shrink-0" />
-                                    {r}
+                                    <span className="h-1.5 w-1.5 rounded-full bg-gray-700 shrink-0 mt-1.5" />
+                                    <span>{r}</span>
                                   </li>
                                 ))}
                               </ul>
+
                               {canEditPlanos && (
                                 <button
                                   type="button"
                                   onClick={() => handleAbrirModalRecurso(plano)}
-                                  className="flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:text-blue-700 mt-3 cursor-pointer"
+                                  className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-[#1592E6] hover:text-[#0e7bc7] cursor-pointer w-fit"
                                 >
-                                  <PlusIcon className="w-3.5 h-3.5" />
+                                  <PlusIcon className="w-3.5 h-3.5 stroke-[2.5]" />
                                   Adicionar Recurso
                                 </button>
                               )}
-                              <div className="flex items-center justify-between mt-4 pt-4 border-t border-gray-100">
-                                <div className="flex items-center gap-2">
-                                  <Toggle
-                                    checked={plano.destaque}
+
+                              {/* Rodapé: Toggle Destaque + Editar / Excluir */}
+                              <div className="mt-5 pt-4 border-t border-gray-100 flex items-center justify-between">
+                                <div className="flex items-center gap-2.5">
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={plano.destaque}
+                                    aria-label={`Destaque ${plano.nome}`}
                                     disabled={!canEditPlanos}
-                                    ariaLabel={`Destaque ${plano.nome}`}
-                                    onChange={() => toggleDestaque(plano)}
-                                  />
-                                  <span className="text-[11px] font-semibold text-gray-500 tracking-wide">
+                                    onClick={() => toggleDestaque(plano)}
+                                    className={`relative h-5 w-10 rounded-full border transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                                      plano.destaque
+                                        ? "bg-[#1592E6] border-[#1592E6]"
+                                        : "bg-white border-gray-300"
+                                    }`}
+                                  >
+                                    <span
+                                      className={`absolute top-0.5 h-3.5 w-3.5 rounded-full transition-all ${
+                                        plano.destaque
+                                          ? "left-[21px] bg-white"
+                                          : "left-0.5 bg-[#102A43]"
+                                      }`}
+                                    />
+                                  </button>
+                                  <span className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
                                     DESTAQUE
                                   </span>
                                 </div>
                                 {canEditPlanos && (
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex items-center gap-1.5">
                                     <button
                                       type="button"
                                       onClick={() => handleAbrirModalEditarPlano(plano)}
-                                      className="text-gray-400 hover:text-blue-600 cursor-pointer p-1 transition-colors"
+                                      className="text-gray-400 hover:text-[#1592E6] cursor-pointer p-1 transition-colors"
                                       title="Editar Plano"
                                     >
                                       <PencilSquareIcon className="w-4 h-4" />
@@ -1133,7 +1498,7 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
                                     <button
                                       type="button"
                                       onClick={() => handleDeletarPlano(plano.id, plano.nome)}
-                                      className="text-gray-300 hover:text-red-500 cursor-pointer p-1 transition-colors"
+                                      className="text-gray-400 hover:text-red-500 cursor-pointer p-1 transition-colors"
                                       title="Desativar Plano"
                                     >
                                       <TrashIcon className="w-4 h-4" />
@@ -1143,11 +1508,11 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
                               </div>
                             </div>
                           </div>
-                        ))}
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               )}
 
               {/* Modal de Adicionar Recurso */}
@@ -1198,33 +1563,76 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
               {/* Modal de Criar Plano */}
               {mostrarModalPlano && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-                  <div className="bg-white rounded-xl p-6 w-full max-w-md max-h-[90vh] overflow-y-auto shadow-xl">
-                    <h3 className="text-lg font-bold text-gray-900 mb-4">Criar Novo Plano</h3>
+                  <div className="bg-white rounded-xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-xl">
+                    <div className="flex items-center justify-between mb-4">
+                      <h3 className="text-lg font-bold text-gray-900">Criar Novo Plano</h3>
+                      <span className="rounded-full bg-blue-50 border border-blue-200 px-3 py-1 text-xs font-semibold text-blue-700">
+                        Produto: {produtoPlanos === "tramite" ? "Trâmite" : "NexaERP"}
+                      </span>
+                    </div>
                     <form onSubmit={handleCriarPlanoSubmit} className="space-y-4">
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">
-                          Nome do Plano
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="Ex: Enterprise"
-                          value={novoPlanoNome}
-                          onChange={(e) => setNovoPlanoNome(e.target.value)}
-                          required
-                          className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-[1fr_90px] gap-3">
                         <div>
                           <label className="block text-sm font-medium text-gray-700 mb-1">
-                            Preço Mensal
+                            Nome do Plano
                           </label>
                           <input
                             type="text"
-                            placeholder="Ex: 399,90"
+                            placeholder="Ex: Profissional"
+                            value={novoPlanoNome}
+                            onChange={(e) => setNovoPlanoNome(e.target.value)}
+                            required
+                            className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Ordem
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={novoPlanoOrdem}
+                            onChange={(e) => setNovoPlanoOrdem(e.target.value)}
+                            className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          Descrição Comercial
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Resumo exibido na página de preços e cadastro"
+                          value={novoPlanoDescricao}
+                          onChange={(e) => setNovoPlanoDescricao(e.target.value)}
+                          className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Preço Mensal (R$)
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="Ex: 149,90"
                             value={novoPlanoPreco}
                             onChange={(e) => setNovoPlanoPreco(e.target.value)}
                             required
+                            className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Preço Anual (R$)
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="Opcional"
+                            value={novoPlanoPrecoAnual}
+                            onChange={(e) => setNovoPlanoPrecoAnual(e.target.value)}
                             className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                           />
                         </div>
@@ -1242,12 +1650,34 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
                           />
                         </div>
                       </div>
+                      <div className="grid grid-cols-3 gap-3">
+                        {LIMITES_CAMPOS_POR_PRODUTO[produtoPlanos].map((campo) => (
+                          <div key={campo.key}>
+                            <label className="block text-xs font-medium text-gray-700 mb-1">
+                              {campo.label}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              placeholder={campo.placeholder}
+                              value={novoPlanoLimites[campo.key] || ""}
+                              onChange={(e) =>
+                                setNovoPlanoLimites((prev) => ({
+                                  ...prev,
+                                  [campo.key]: e.target.value,
+                                }))
+                              }
+                              className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                            />
+                          </div>
+                        ))}
+                      </div>
                       {modulosCatalogo.length > 0 && (
                         <div>
                           <label className="block text-sm font-medium text-gray-700 mb-1">
-                            Módulos Comerciais Inclusos
+                            Módulos Comerciais Inclusos ({produtoPlanos === "tramite" ? "Trâmite" : "NexaERP"})
                           </label>
-                          <div className="space-y-1.5 rounded-md border border-gray-200 p-2.5 max-h-32 overflow-y-auto">
+                          <div className="space-y-1.5 rounded-md border border-gray-200 p-2.5 max-h-36 overflow-y-auto">
                             {modulosCatalogo.map((m) => (
                               <label
                                 key={m.id}
@@ -1272,7 +1702,7 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
                       )}
                       <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">
-                          Recursos (um por linha)
+                          Benefícios / Recursos (um por linha)
                         </label>
                         <textarea
                           placeholder="Usuários Ilimitados&#10;Suporte VIP 24h"
@@ -1288,7 +1718,7 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
                           onChange={() => setNovoPlanoPopular(!novoPlanoPopular)}
                         />
                         <span className="text-sm text-gray-700 font-medium">
-                          Marcar como Mais Popular (destaque único)
+                          Marcar como Mais Popular (destaque único no produto)
                         </span>
                       </div>
 
@@ -1315,31 +1745,76 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
               {/* Modal de Editar Plano */}
               {modalEditarPlano && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-                  <div className="bg-white rounded-xl p-6 w-full max-w-md max-h-[90vh] overflow-y-auto shadow-xl">
-                    <h3 className="text-lg font-bold text-gray-900 mb-4">Editar Plano</h3>
+                  <div className="bg-white rounded-xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-xl">
+                    <div className="flex items-center justify-between mb-3">
+                      <h3 className="text-lg font-bold text-gray-900">Editar Plano</h3>
+                      <span className="rounded-full bg-blue-50 border border-blue-200 px-3 py-1 text-xs font-semibold text-blue-700">
+                        Produto: {modalEditarPlano.sistema === "tramite" ? "Trâmite" : "NexaERP"}
+                      </span>
+                    </div>
+                    <p className="mb-4 rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
+                      Alterações de preço valem apenas para novas contratações e preservam contratos existentes.
+                    </p>
                     <form onSubmit={handleSalvarEditarPlano} className="space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-[1fr_90px] gap-3">
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Nome do Plano
+                          </label>
+                          <input
+                            type="text"
+                            value={editPlanoNome}
+                            onChange={(e) => setEditPlanoNome(e.target.value)}
+                            required
+                            className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Ordem
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={editPlanoOrdem}
+                            onChange={(e) => setEditPlanoOrdem(e.target.value)}
+                            className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                          />
+                        </div>
+                      </div>
                       <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">
-                          Nome do Plano
+                          Descrição Comercial
                         </label>
                         <input
                           type="text"
-                          value={editPlanoNome}
-                          onChange={(e) => setEditPlanoNome(e.target.value)}
-                          required
+                          value={editPlanoDescricao}
+                          onChange={(e) => setEditPlanoDescricao(e.target.value)}
                           className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                         />
                       </div>
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                         <div>
                           <label className="block text-sm font-medium text-gray-700 mb-1">
-                            Preço Mensal
+                            Preço Mensal (R$)
                           </label>
                           <input
                             type="text"
                             value={editPlanoPreco}
                             onChange={(e) => setEditPlanoPreco(e.target.value)}
                             required
+                            className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Preço Anual (R$)
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="Opcional"
+                            value={editPlanoPrecoAnual}
+                            onChange={(e) => setEditPlanoPrecoAnual(e.target.value)}
                             className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                           />
                         </div>
@@ -1356,12 +1831,34 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
                           />
                         </div>
                       </div>
+                      <div className="grid grid-cols-3 gap-3">
+                        {LIMITES_CAMPOS_POR_PRODUTO[modalEditarPlano.sistema].map((campo) => (
+                          <div key={campo.key}>
+                            <label className="block text-xs font-medium text-gray-700 mb-1">
+                              {campo.label}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              placeholder={campo.placeholder}
+                              value={editPlanoLimites[campo.key] || ""}
+                              onChange={(e) =>
+                                setEditPlanoLimites((prev) => ({
+                                  ...prev,
+                                  [campo.key]: e.target.value,
+                                }))
+                              }
+                              className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                            />
+                          </div>
+                        ))}
+                      </div>
                       {modulosCatalogo.length > 0 && (
                         <div>
                           <label className="block text-sm font-medium text-gray-700 mb-1">
-                            Módulos Comerciais Inclusos
+                            Módulos Comerciais Inclusos ({modalEditarPlano.sistema === "tramite" ? "Trâmite" : "NexaERP"})
                           </label>
-                          <div className="space-y-1.5 rounded-md border border-gray-200 p-2.5 max-h-32 overflow-y-auto">
+                          <div className="space-y-1.5 rounded-md border border-gray-200 p-2.5 max-h-36 overflow-y-auto">
                             {modulosCatalogo.map((m) => (
                               <label
                                 key={m.id}
@@ -1386,7 +1883,7 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
                       )}
                       <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">
-                          Recursos (um por linha)
+                          Benefícios / Recursos (um por linha)
                         </label>
                         <textarea
                           value={editPlanoRecursos}
@@ -1521,194 +2018,270 @@ const ConfiguracoesSistema = ({ nivel }: { nivel?: AdminPlataformaNivel | null }
 
               {/* INTEGRAÇÕES */}
               {secaoAtiva === "integracoes" && (
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                      <PuzzlePieceIcon className="w-5 h-5 text-gray-500" />
-                      Gateway de Pagamento (Asaas)
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-5">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${
-                            apiKeyConfigurada
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-amber-100 text-amber-800"
+                <div className="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm space-y-5">
+                  <div className="flex items-center gap-2.5">
+                    <PuzzlePieceIcon className="w-6 h-6 text-[#1592E6]" />
+                    <h2 className="text-lg font-bold text-gray-900">Gateways de Pagamento</h2>
+                  </div>
+
+                  {/* Seletor segmentado de gateways */}
+                  <div className="inline-flex items-center rounded-xl bg-gray-100 p-1 gap-0.5">
+                    {(
+                      [
+                        { id: "asaas", label: "Asaas" },
+                        { id: "mercadopago", label: "Mercado Pago" },
+                        { id: "stripe", label: "Stripe" },
+                      ] as const
+                    ).map((aba) => {
+                      const ativa = gatewayAba === aba.id;
+                      return (
+                        <button
+                          key={aba.id}
+                          type="button"
+                          onClick={() => setGatewayAba(aba.id)}
+                          className={`rounded-lg px-4 py-1.5 text-xs transition-all cursor-pointer ${
+                            ativa
+                              ? "bg-white text-[#1592E6] font-semibold shadow-sm"
+                              : "text-gray-600 hover:text-gray-900 font-medium"
                           }`}
                         >
-                          {apiKeyConfigurada
-                            ? `ASAAS_API_KEY configurada (${apiKeyMascarada || "oculta"})`
-                            : "ASAAS_API_KEY não configurada na BaseSys"}
-                        </span>
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                            sandboxAtivo
-                              ? "bg-amber-100 text-amber-800"
-                              : "bg-blue-100 text-blue-800"
-                          }`}
-                        >
-                          {sandboxAtivo ? "Sandbox" : "Produção"}
-                        </span>
+                          {aba.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {gatewayAba === "asaas" ? (
+                    <div className="rounded-2xl bg-[#F6F8FB] p-6 space-y-5">
+                      {/* Topo: status discreto + Modo Sandbox */}
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
+                              apiKeyConfigurada
+                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200/70"
+                                : "bg-amber-50 text-amber-700 border border-amber-200/70"
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                apiKeyConfigurada ? "bg-emerald-500" : "bg-amber-500"
+                              }`}
+                            />
+                            {apiKeyConfigurada
+                              ? `Configurada (${apiKeyMascarada || "oculta"})`
+                              : "API Key não configurada"}
+                          </span>
+                          <span
+                            className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                              sandboxAtivo
+                                ? "bg-amber-100/80 text-amber-800"
+                                : "bg-blue-100/80 text-blue-800"
+                            }`}
+                          >
+                            {sandboxAtivo ? "Sandbox" : "Produção"}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-xs font-medium text-gray-500">Modo Sandbox</span>
+                          <Toggle
+                            checked={sandboxAtivo}
+                            disabled={!isSuperAdmin}
+                            onChange={() => setSandboxAtivo((prev) => !prev)}
+                            onColor="#e5a00d"
+                            ariaLabel="Modo Sandbox Asaas"
+                          />
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm text-gray-600">Modo Sandbox</span>
-                        <Toggle
-                          checked={sandboxAtivo}
+                      {!isSuperAdmin && (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
+                          A gestão e validação de credenciais Asaas são restritas ao perfil SuperAdmin.
+                        </div>
+                      )}
+
+                      {/* API Key */}
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                          API Key
+                        </label>
+                        <input
+                          type="password"
                           disabled={!isSuperAdmin}
-                          onChange={() => setSandboxAtivo((prev) => !prev)}
-                          onColor="#f59e0b"
-                          ariaLabel="Modo Sandbox Asaas"
+                          placeholder={
+                            apiKeyMascarada
+                              ? `Atual: ${apiKeyMascarada} (informe para substituir)`
+                              : sandboxAtivo
+                                ? "$aact_hmlg_..."
+                                : "$aact_prod_..."
+                          }
+                          value={novaApiKeyAsaas}
+                          onChange={(e) => setNovaApiKeyAsaas(e.target.value)}
+                          autoComplete="new-password"
+                          className="w-full rounded-lg border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-gray-800 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#1592E6]/25 focus:border-[#1592E6] disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
                         />
                       </div>
-                    </div>
 
-                    {!isSuperAdmin ? (
-                      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
-                        A gestão de credenciais Asaas é restrita ao perfil SuperAdmin.
+                      {/* Wallet ID */}
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                          Wallet ID
+                        </label>
+                        <input
+                          type="text"
+                          disabled={!canEditConfig}
+                          placeholder="Endereço da carteira"
+                          value={walletIdAsaas}
+                          onChange={(e) => setWalletIdAsaas(e.target.value)}
+                          className="w-full rounded-lg border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-gray-800 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#1592E6]/25 focus:border-[#1592E6] disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
+                        />
                       </div>
-                    ) : (
-                      <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-4 space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
-                          <span>
-                            Origem: <strong>{origemCredenciais === "banco_criptografado" ? "Banco criptografado (AES-256-GCM)" : origemCredenciais === "variavel_ambiente" ? "Variável de ambiente" : "Não configurada"}</strong>
-                          </span>
-                          {atualizadoEmCred && (
-                            <span>Atualizada em: {new Date(atualizadoEmCred).toLocaleString("pt-BR")}</span>
-                          )}
-                        </div>
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <LabeledInput
-                            label="Chave de API Asaas (ASAAS_API_KEY)"
-                            type="password"
-                            placeholder={apiKeyMascarada ? `Atual: ${apiKeyMascarada} (informe para substituir)` : "$aact_prod_... ou $aact_hmlg_..."}
-                            value={novaApiKeyAsaas}
-                            onChange={setNovaApiKeyAsaas}
-                            helper="Armazenada cifrada com AES-256-GCM no backend BaseSys. Nunca retornada ao navegador."
+                      {/* Webhook URL */}
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                          Webhook URL (Notificações)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            readOnly
+                            value={ASAAS_WEBHOOK_PATH}
+                            className="w-full rounded-lg border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-gray-500 focus:outline-none"
                           />
-                          <LabeledInput
-                            label="Token do Webhook Asaas (asaas-access-token)"
-                            type="password"
-                            placeholder={webhookConfigurado ? `Atual: ${webhookMascarado || "configurado"} (informe para substituir)` : "Token secreto do webhook"}
-                            value={novoWebhookToken}
-                            onChange={setNovoWebhookToken}
-                            helper="Validado com timingSafeEqual em /api/basesys-admin/webhooks/asaas."
-                          />
-                        </div>
-
-                        <div className="flex justify-end">
                           <button
                             type="button"
-                            onClick={handleSalvarCredenciaisAsaas}
-                            disabled={salvandoAsaas}
-                            className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-300 text-white text-xs font-semibold px-4 py-2 rounded-lg transition-colors cursor-pointer"
+                            onClick={() => {
+                              if (navigator.clipboard) {
+                                navigator.clipboard.writeText(ASAAS_WEBHOOK_PATH);
+                                setFeedbackMensagem(
+                                  "Webhook URL copiada para a área de transferência.",
+                                );
+                              }
+                            }}
+                            title="Copiar URL"
+                            className="w-10 h-10 shrink-0 rounded-lg border border-gray-200 bg-white flex items-center justify-center hover:bg-gray-50 transition-colors cursor-pointer"
                           >
-                            {salvandoAsaas ? "Salvando..." : "Salvar Credenciais Asaas"}
+                            <LinkIcon className="w-4 h-4 text-gray-600" />
                           </button>
                         </div>
+                        <p className="text-xs text-gray-400 mt-1.5">
+                          Configure a URL para receber notificações de pagamento.
+                        </p>
                       </div>
-                    )}
 
-                    <LabeledInput
-                      label="API Key para teste transitório (não armazenada no banco)"
-                      type="password"
-                      placeholder="Deixe vazio para validar usando a credencial configurada na BaseSys"
-                      value={transientTestKey}
-                      onChange={setTransientTestKey}
-                      helper="Usada apenas em memória para testar conexão no backend BaseSys."
-                    />
+                      {/* Segurança, token independente do webhook e validação */}
+                      <div className="border-t border-gray-200/70 pt-4 space-y-4">
+                        {isSuperAdmin && (
+                          <div>
+                            <label className="block text-xs font-medium text-gray-600 mb-1.5">
+                              Token do Webhook (asaas-access-token)
+                            </label>
+                            <input
+                              type="password"
+                              placeholder={
+                                webhookConfigurado
+                                  ? `Atual: ${webhookMascarado || "configurado"} (informe para substituir)`
+                                  : "Token secreto para validar webhooks"
+                              }
+                              value={novoWebhookToken}
+                              onChange={(e) => setNovoWebhookToken(e.target.value)}
+                              autoComplete="new-password"
+                              className="w-full rounded-lg border border-gray-200 bg-white px-3.5 py-2 text-sm text-gray-800 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#1592E6]/25 focus:border-[#1592E6]"
+                            />
+                            <p className="text-[11px] text-gray-400 mt-1">
+                              Atualização independente da API Key. Armazenado cifrado com AES-256-GCM e nunca retornado em texto puro.
+                            </p>
+                          </div>
+                        )}
 
-                    {/* Status de Validação e Botão de Teste */}
-                    <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <p className="text-sm font-semibold text-gray-800 flex items-center gap-2">
-                            <span>Status de Validação:</span>
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
                             {validacaoGateway?.valido ? (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                                 Conectado e Validado
+                                {typeof validacaoGateway?.conta?.saldo === "number"
+                                  ? ` • Saldo: ${formatCurrency(validacaoGateway.conta.saldo)}`
+                                  : ""}
                               </span>
                             ) : validacaoGateway?.erro ? (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800">
                                 <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
                                 Falha na Conexão
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600">
-                                Aguardando Teste
+                              <span>
+                                Origem:{" "}
+                                <strong>
+                                  {origemCredenciais === "banco_criptografado"
+                                    ? "AES-256-GCM"
+                                    : origemCredenciais === "variavel_ambiente"
+                                      ? "Variável de ambiente"
+                                      : "Não configurada"}
+                                </strong>
+                                {atualizadoEmCred
+                                  ? ` • ${new Date(atualizadoEmCred).toLocaleString("pt-BR")}`
+                                  : ""}
                               </span>
                             )}
-                          </p>
-                          {validacaoGateway?.conta && (
-                            <p className="text-xs text-gray-500 mt-1">
-                              {typeof validacaoGateway.conta.saldo === "number"
-                                ? `Conta Asaas verificada — Saldo: ${formatCurrency(validacaoGateway.conta.saldo)}`
-                                : "Conta Asaas conectada"}
-                            </p>
-                          )}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={handleTestarGateway}
+                              disabled={testandoGateway || !isSuperAdmin}
+                              className="bg-[#1592E6] hover:bg-[#107CC7] disabled:bg-blue-300 disabled:cursor-not-allowed text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition-colors cursor-pointer"
+                            >
+                              {testandoGateway ? "Testando..." : "Validar Credenciais"}
+                            </button>
+                            {isSuperAdmin && (
+                              <button
+                                type="button"
+                                onClick={handleSalvarCredenciaisAsaas}
+                                disabled={salvandoAsaas}
+                                className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-300 text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition-colors cursor-pointer"
+                              >
+                                {salvandoAsaas ? "Salvando..." : "Salvar Credenciais"}
+                              </button>
+                            )}
+                          </div>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={handleTestarGateway}
-                          disabled={testandoGateway || !isSuperAdmin}
-                          className="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 disabled:cursor-not-allowed text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
-                        >
-                          {testandoGateway ? "Testando..." : "Validar Credenciais"}
-                        </button>
+                        {feedbackMensagem && (
+                          <p
+                            className={`text-xs px-3 py-2 rounded-lg ${
+                              validacaoGateway?.valido
+                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                : "bg-blue-50 text-blue-700 border border-blue-200"
+                            }`}
+                          >
+                            {feedbackMensagem}
+                          </p>
+                        )}
                       </div>
-
-                      {feedbackMensagem && (
-                        <p
-                          className={`text-xs p-2.5 rounded-lg ${
-                            validacaoGateway?.valido
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : "bg-blue-50 text-blue-700 border border-blue-200"
-                          }`}
-                        >
-                          {feedbackMensagem}
-                        </p>
-                      )}
                     </div>
-
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                        Webhook URL (Notificações)
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          readOnly
-                          value={ASAAS_WEBHOOK_PATH}
-                          className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-500 bg-gray-50 focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (navigator.clipboard) {
-                              navigator.clipboard.writeText(ASAAS_WEBHOOK_PATH);
-                              setFeedbackMensagem(
-                                "Webhook URL copiada para a área de transferência.",
-                              );
-                            }
-                          }}
-                          title="Copiar URL"
-                          className="w-9 h-9 shrink-0 rounded-md border border-gray-200 flex items-center justify-center hover:bg-gray-50 cursor-pointer"
-                        >
-                          <LinkIcon className="w-4 h-4 text-gray-500" />
-                        </button>
-                      </div>
-                      <p className="text-xs text-gray-400 mt-1.5">
-                        Configure esta rota no painel Asaas para receber notificações de
-                        pagamento.
+                  ) : (
+                    <div className="rounded-2xl bg-[#F6F8FB] p-8 text-center space-y-3">
+                      <p className="text-sm font-semibold text-gray-800">
+                        {gatewayAba === "mercadopago" ? "Mercado Pago" : "Stripe"} — Em breve
                       </p>
+                      <p className="text-xs text-gray-500 max-w-md mx-auto">
+                        As cobranças oficiais da BaseSys operam atualmente exclusivamente via{" "}
+                        <strong>Asaas</strong>. Esta aba estará disponível quando o gateway for homologado.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setGatewayAba("asaas")}
+                        className="inline-flex items-center rounded-lg bg-white border border-gray-200 px-3.5 py-1.5 text-xs font-semibold text-[#1592E6] hover:bg-gray-50 shadow-sm cursor-pointer"
+                      >
+                        Voltar para Asaas
+                      </button>
                     </div>
-                  </CardContent>
-                </Card>
+                  )}
+                </div>
               )}
             </div>
           </div>

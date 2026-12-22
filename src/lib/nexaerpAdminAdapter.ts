@@ -150,11 +150,13 @@ export type UpdateEmpresaRequestV2 = {
 
 export interface PlanoAdminV2 {
   id: string;
+  sistema?: 'nexaerp' | 'tramite' | string;
   codigo: string;
   nome: string;
   descricao?: string | null;
   valor_mensal: number;
   valor_anual?: number | null;
+  ordem?: number;
   ativo: boolean;
   modulos?: any[];
   plano_modulos?: any[];
@@ -299,6 +301,7 @@ function mapPlanoCentralToV2(p: any): PlanoAdminV2 {
   const slugs: string[] = Array.isArray(p?.modulos_slugs) ? p.modulos_slugs : [];
   return {
     id: p.id,
+    sistema: p.sistema || 'nexaerp',
     codigo: p.codigo,
     nome: p.nome,
     descricao: p.descricao ?? null,
@@ -311,7 +314,7 @@ function mapPlanoCentralToV2(p: any): PlanoAdminV2 {
     ativo: p.ativo !== false,
     ordem: p.ordem ?? 0,
     recursos: p.recursos ?? null,
-    limites: p.limites ?? {},
+    limites: p.limites && typeof p.limites === 'object' && !Array.isArray(p.limites) ? p.limites : {},
     modulos: slugs,
     plano_modulo: slugs.map((slug) => ({ modulo_id: slug, modulo: { id: slug, nome: slug, slug } })),
   };
@@ -448,8 +451,10 @@ export const api = {
       return {
         ...(cfg.geral ? { geral: cfg.geral } : {}),
         ...(cfg.financeiro ? { financeiro: cfg.financeiro } : {}),
+        ...(typeof cfg.ativarLembretes === 'boolean' ? { ativarLembretes: cfg.ativarLembretes } : {}),
         ...(cfg.integracoes ? { integracoes: cfg.integracoes } : {}),
         ...(cfg.segmentos ? { segmentos: cfg.segmentos } : {}),
+        ...(cfg.gateway_pagamento ? { gateway_pagamento: cfg.gateway_pagamento } : {}),
       } as AdminConfiguracoesV2;
     },
     salvarConfiguracoes: async (body: SaveAdminConfiguracoesRequestV2) => {
@@ -624,33 +629,47 @@ export const api = {
     },
   },
   planos: {
-    listAdmin: async (): Promise<PlanoAdminV2[]> => {
-      const res = await basesysReq<{ planos: any[] }>('/planos?sistema=nexaerp');
+    listAdmin: async (sistema: 'nexaerp' | 'tramite' = 'nexaerp'): Promise<PlanoAdminV2[]> => {
+      const res = await basesysReq<{ planos: any[] }>(`/planos?sistema=${encodeURIComponent(sistema)}`);
       return (res?.planos || []).map(mapPlanoCentralToV2);
     },
     create: async (body: Record<string, any>) => {
-      const slugCode =
-        body.codigo ||
-        String(body.nome || 'plano')
-          .toLowerCase()
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-          .replace(/[^a-z0-9]+/g, '_')
-          .replace(/^_|_$/g, '');
+      const sistema = String(body.sistema || 'nexaerp').trim().toLowerCase();
+      const rawNameSlug = String(body.nome || 'plano')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_|_$/g, '');
+      const slugCode = body.codigo || `${sistema}_${rawNameSlug || 'plano'}`;
+      const valorAnual =
+        body.precoAnual !== undefined
+          ? body.precoAnual !== null && body.precoAnual !== ''
+            ? Number(body.precoAnual)
+            : null
+          : body.valor_anual !== undefined && body.valor_anual !== null && body.valor_anual !== ''
+            ? Number(body.valor_anual)
+            : null;
       const res = await basesysReq<{ plano: any }>('/planos', {
         method: 'POST',
         body: JSON.stringify({
-          sistema: body.sistema || 'nexaerp',
+          sistema,
           codigo: slugCode,
           nome: body.nome,
           descricao: body.descricao || null,
           valor_mensal: Number(body.precoMensal ?? body.valor_mensal ?? 0),
-          valor_anual: body.precoAnual != null ? Number(body.precoAnual) : null,
+          valor_anual: valorAnual,
           destaque: Boolean(body.destaque),
           ativo: body.ativo !== false,
-          max_usuarios: body.maxUsuarios ?? null,
+          ordem: body.ordem !== undefined && body.ordem !== null && body.ordem !== '' ? Number(body.ordem) : 0,
+          max_usuarios: body.maxUsuarios ?? body.max_usuarios ?? null,
+          limites: body.limites && typeof body.limites === 'object' ? body.limites : {},
           recursos: body.recursos ?? null,
-          modulos_slugs: Array.isArray(body.moduloIds) ? body.moduloIds : Array.isArray(body.modulos_slugs) ? body.modulos_slugs : [],
+          modulos_slugs: Array.isArray(body.moduloIds)
+            ? body.moduloIds
+            : Array.isArray(body.modulos_slugs)
+              ? body.modulos_slugs
+              : [],
         }),
       });
       return mapPlanoCentralToV2(res.plano);
@@ -663,12 +682,24 @@ export const api = {
         payload.valor_mensal = Number(body.precoMensal ?? body.valor_mensal);
       }
       if (body.precoAnual !== undefined || body.valor_anual !== undefined) {
-        payload.valor_anual = body.precoAnual !== null ? Number(body.precoAnual ?? body.valor_anual) : null;
+        const rawAnual = body.precoAnual !== undefined ? body.precoAnual : body.valor_anual;
+        payload.valor_anual = rawAnual !== null && rawAnual !== '' ? Number(rawAnual) : null;
+      }
+      if (body.ordem !== undefined) {
+        payload.ordem = body.ordem !== null && body.ordem !== '' ? Number(body.ordem) : 0;
       }
       if (body.destaque !== undefined) payload.destaque = Boolean(body.destaque);
       if (body.ativo !== undefined) payload.ativo = Boolean(body.ativo);
       if (body.maxUsuarios !== undefined) payload.max_usuarios = body.maxUsuarios;
+      if (body.limites !== undefined) payload.limites = body.limites;
       if (body.recursos !== undefined) payload.recursos = body.recursos;
+      if (body.modulos_slugs !== undefined || body.moduloIds !== undefined) {
+        payload.modulos_slugs = Array.isArray(body.modulos_slugs)
+          ? body.modulos_slugs
+          : Array.isArray(body.moduloIds)
+            ? body.moduloIds
+            : [];
+      }
       const res = await basesysReq<{ plano: any }>(`/planos/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         body: JSON.stringify(payload),
@@ -685,7 +716,11 @@ export const api = {
       }),
   },
   modelos: {
-    listarCatalogo: async () => {
+    listarCatalogo: async (sistema: 'nexaerp' | 'tramite' = 'nexaerp') => {
+      if (sistema === 'tramite') {
+        const res = await basesysReq<{ modulos: any[] }>('/tramite-v2/modulos');
+        return res?.modulos || [];
+      }
       const res = await basesysApi.getModulosCatalogo();
       return res?.modulos || [];
     },

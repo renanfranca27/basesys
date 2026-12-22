@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { BasesysProduct, NexaSegmentId } from '../data/products';
+import { basesysPublicApi, type PlanoPublicoItem } from '../services/basesysApi';
+import { formatCurrencyBrl } from '../utils/cadastroValidation';
 import { ProductPreviewFrame } from './ProductPreviewFrame';
 import { LeadCaptureForm } from './LeadCaptureForm';
 
@@ -25,7 +27,7 @@ interface ProductLandingPageProps {
   initialSegmentId?: NexaSegmentId;
   onBackToHub: () => void;
   onOpenDemoModal: (interestKey: string) => void;
-  onOpenCheckout?: (productSlug: string, planName?: string) => void;
+  onOpenCheckout?: (productSlug: string, planId?: string, ciclo?: 'mensal' | 'anual') => void;
 }
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -65,6 +67,35 @@ export function ProductLandingPage({
     const idx = product.modules.findIndex((m) => m.id === initialSegmentId);
     return idx >= 0 ? idx : 0;
   });
+
+  const sistemaPublico: 'nexaerp' | 'tramite' = product.slug === 'tramite' ? 'tramite' : 'nexaerp';
+  const [cicloPlanos, setCicloPlanos] = useState<'mensal' | 'anual'>('mensal');
+  const [planosPublicos, setPlanosPublicos] = useState<PlanoPublicoItem[]>([]);
+  const [planosLoading, setPlanosLoading] = useState<boolean>(true);
+  const [planosError, setPlanosError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    setPlanosLoading(true);
+    setPlanosError(null);
+    basesysPublicApi
+      .listarPlanosPublicos(sistemaPublico)
+      .then((res) => {
+        if (!mounted) return;
+        setPlanosPublicos(Array.isArray(res.planos) ? res.planos : []);
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        setPlanosPublicos([]);
+        setPlanosError(err instanceof Error ? err.message : 'Não foi possível carregar os planos oficiais.');
+      })
+      .finally(() => {
+        if (mounted) setPlanosLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [sistemaPublico]);
 
   useEffect(() => {
     if (!initialSegmentId) return;
@@ -589,133 +620,222 @@ export function ProductLandingPage({
         </div>
       </section>
 
-      {/* Plans & Deployment Models */}
+      {/* Plans & Deployment Models (alimentados diretamente por BaseSys Configurações > Planos) */}
       <section
         id="planos-produto"
         aria-labelledby="planos-heading"
         className="bg-white py-16 dark:bg-[#0B0F1D] lg:py-24"
       >
         <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-          <header className="max-w-2xl">
-            <p className="font-mono text-xs font-medium text-[#0284C7] dark:text-[#F36319]">
-              Modelos de Licenciamento
-            </p>
-            <h2
-              id="planos-heading"
-              className="mt-2 font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-white"
-            >
-              Escolha a escala ideal para a sua operação.
-            </h2>
+          <header className="flex flex-wrap items-end justify-between gap-4">
+            <div className="max-w-2xl">
+              <p className="font-mono text-xs font-medium text-[#0284C7] dark:text-[#F36319]">
+                Modelos de Licenciamento · Catálogo Oficial BaseSys
+              </p>
+              <h2
+                id="planos-heading"
+                className="mt-2 font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-white"
+              >
+                Escolha a escala ideal para a sua operação.
+              </h2>
+            </div>
+
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-white/10 dark:bg-[#11172B]">
+              <button
+                type="button"
+                onClick={() => setCicloPlanos('mensal')}
+                className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  cicloPlanos === 'mensal'
+                    ? 'bg-white text-[#06285A] shadow-sm dark:bg-[#F36319] dark:text-slate-950'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                }`}
+              >
+                Mensal
+              </button>
+              <button
+                type="button"
+                onClick={() => setCicloPlanos('anual')}
+                className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  cicloPlanos === 'anual'
+                    ? 'bg-white text-[#06285A] shadow-sm dark:bg-[#F36319] dark:text-slate-950'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                }`}
+              >
+                Anual
+              </button>
+            </div>
           </header>
 
           <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-3">
-            {product.plans.map((plan, idx) => (
-              <motion.article
-                key={plan.name}
-                initial={{ opacity: 0, y: 18 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.1 }}
-                transition={{
-                  duration: 0.42,
-                  delay: idx * 0.08,
-                  ease: EASE_OUT_EXPO,
-                }}
-                whileHover={{
-                  y: -4,
-                  transition: { type: 'spring', stiffness: 320, damping: 24 },
-                }}
-                className={`flex flex-col justify-between rounded-2xl border p-6 sm:p-7 ${
-                  plan.recommended
-                    ? 'border-[#06285A] bg-[#F8FAFC] shadow-md dark:border-[#F36319] dark:bg-[#161E35]'
-                    : 'border-slate-200 bg-white dark:border-white/10 dark:bg-[#11172B]'
-                }`}
-              >
-                <div>
-                  <header className="flex items-center justify-between gap-2">
-                    <h3 className="font-display text-xl font-bold text-slate-900 dark:text-white">
-                      {plan.name}
-                    </h3>
-                    {plan.recommended && (
-                      <span className="text-xs font-semibold text-[#0284C7] dark:text-[#F36319]">
-                        Mais adotado
-                      </span>
-                    )}
-                  </header>
-                  <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
-                    {plan.audience}
-                  </p>
+            {planosLoading && (
+              <div className="col-span-full rounded-2xl border border-slate-200 bg-[#F8FAFC] p-10 text-center text-sm text-slate-500 dark:border-white/10 dark:bg-[#11172B] dark:text-slate-400">
+                Carregando planos oficiais do {product.name}...
+              </div>
+            )}
 
-                  <div className="mt-5 border-y border-slate-200/80 py-4 dark:border-white/10">
-                    <p className="font-display text-lg font-bold text-[#06285A] dark:text-[#F36319]">
-                      {plan.priceLabel}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                      {plan.billingNote}
-                    </p>
-                  </div>
+            {!planosLoading && planosError && (
+              <div className="col-span-full rounded-2xl border border-red-200 bg-red-50 p-6 text-center text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+                {planosError}
+              </div>
+            )}
 
-                  <ul className="mt-5 space-y-2.5">
-                    {plan.highlights.map((h) => (
-                      <li
-                        key={h}
-                        className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-slate-200"
-                      >
-                        <Check
-                          className="mt-0.5 h-4 w-4 text-[#0284C7] dark:text-[#F36319] shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span>{h}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+            {!planosLoading && !planosError && planosPublicos.length === 0 && (
+              <div className="col-span-full rounded-2xl border border-slate-200 bg-[#F8FAFC] p-10 text-center text-sm text-slate-500 dark:border-white/10 dark:bg-[#11172B] dark:text-slate-400">
+                Nenhum plano ativo disponível para {product.name} no momento.
+              </div>
+            )}
 
-                <footer className="mt-8 space-y-2">
-                  {onOpenCheckout && /^R\$/.test(plan.priceLabel) ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => onOpenCheckout(product.slug, plan.name)}
-                        className={`w-full rounded-xl px-4 py-3 text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F36319] ${
-                          plan.recommended
-                            ? 'bg-[#06285A] text-white hover:bg-[#0D3878] dark:bg-[#F36319] dark:text-slate-950 dark:hover:bg-[#FF7A38]'
-                            : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-white/15 dark:bg-[#0B0F1D] dark:text-white dark:hover:bg-[#1D2745]'
-                        }`}
-                      >
-                        Assinar {plan.name} (Pix / Cartão)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenDemoModal(
-                            plan.name.includes('Sob Medida') ? 'sob-medida' : currentModule.id
-                          )
-                        }
-                        className="w-full rounded-xl px-4 py-2 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white cursor-pointer"
-                      >
-                        Ou agendar demonstração
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenDemoModal(
-                          plan.name.includes('Sob Medida') ? 'sob-medida' : currentModule.id
-                        )
-                      }
-                      className={`w-full rounded-xl px-4 py-3 text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F36319] ${
-                        plan.recommended
-                          ? 'bg-[#06285A] text-white hover:bg-[#0D3878] dark:bg-[#F36319] dark:text-slate-950 dark:hover:bg-[#FF7A38]'
-                          : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-white/15 dark:bg-[#0B0F1D] dark:text-white dark:hover:bg-[#1D2745]'
-                      }`}
-                    >
-                      Solicitar Proposta {plan.name}
-                    </button>
-                  )}
-                </footer>
-              </motion.article>
-            ))}
+            {!planosLoading &&
+              !planosError &&
+              planosPublicos.map((plan, idx) => {
+                const monthlyVal = Number(plan.valor_mensal ?? 0);
+                const annualVal =
+                  plan.valor_anual !== null && plan.valor_anual !== undefined
+                    ? Number(plan.valor_anual)
+                    : null;
+                const unavailable =
+                  cicloPlanos === 'anual'
+                    ? annualVal === null || !Number.isFinite(annualVal) || annualVal <= 0
+                    : !Number.isFinite(monthlyVal) || monthlyVal <= 0;
+                const displayVal = cicloPlanos === 'anual' ? annualVal ?? 0 : monthlyVal;
+                const highlights = [
+                  ...(typeof plan.max_usuarios === 'number' && plan.max_usuarios > 0
+                    ? [plan.max_usuarios === 1 ? '1 usuário incluso' : `Até ${plan.max_usuarios} usuários`]
+                    : []),
+                  ...(plan.limites?.max_notas_mes ? [`Até ${plan.limites.max_notas_mes} notas/mês`] : []),
+                  ...(plan.limites?.max_lojas ? [`Até ${plan.limites.max_lojas} lojas/filiais`] : []),
+                  ...(plan.limites?.max_produtos ? [`Até ${plan.limites.max_produtos} produtos`] : []),
+                  ...(plan.limites?.max_processos ? [`Até ${plan.limites.max_processos} processos`] : []),
+                  ...(plan.limites?.max_clientes ? [`Até ${plan.limites.max_clientes} clientes`] : []),
+                  ...(plan.limites?.armazenamento_gb ? [`${plan.limites.armazenamento_gb} GB de armazenamento`] : []),
+                  ...(typeof plan.recursos === 'string'
+                    ? plan.recursos
+                        .split(/[\n•,]/)
+                        .map((r) => r.trim())
+                        .filter(Boolean)
+                    : []),
+                ];
+
+                return (
+                  <motion.article
+                    key={plan.id}
+                    initial={{ opacity: 0, y: 18 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true, amount: 0.1 }}
+                    transition={{
+                      duration: 0.42,
+                      delay: idx * 0.08,
+                      ease: EASE_OUT_EXPO,
+                    }}
+                    whileHover={{
+                      y: -4,
+                      transition: { type: 'spring', stiffness: 320, damping: 24 },
+                    }}
+                    className={`flex flex-col justify-between rounded-2xl border p-6 sm:p-7 ${
+                      plan.destaque
+                        ? 'border-[#06285A] bg-[#F8FAFC] shadow-md dark:border-[#F36319] dark:bg-[#161E35]'
+                        : 'border-slate-200 bg-white dark:border-white/10 dark:bg-[#11172B]'
+                    } ${unavailable ? 'opacity-70' : ''}`}
+                  >
+                    <div>
+                      <header className="flex items-center justify-between gap-2">
+                        <h3 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+                          {plan.nome}
+                        </h3>
+                        {plan.destaque && (
+                          <span className="text-xs font-semibold text-[#0284C7] dark:text-[#F36319]">
+                            Mais adotado
+                          </span>
+                        )}
+                      </header>
+                      <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
+                        {plan.descricao || `Plano oficial do ${product.name}`}
+                      </p>
+
+                      <div className="mt-5 border-y border-slate-200/80 py-4 dark:border-white/10">
+                        {unavailable ? (
+                          <>
+                            <p className="font-display text-lg font-bold text-slate-500 dark:text-slate-400">
+                              Indisponível no ciclo {cicloPlanos}
+                            </p>
+                            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                              Altere para {cicloPlanos === 'anual' ? 'mensal' : 'anual'} ou solicite proposta.
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <p className="font-display text-2xl font-bold text-[#06285A] dark:text-[#F36319]">
+                              {formatCurrencyBrl(displayVal)}
+                              <span className="ml-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+                                {cicloPlanos === 'anual' ? '/ano' : '/mês'}
+                              </span>
+                            </p>
+                            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                              {cicloPlanos === 'anual'
+                                ? `Equivalente a ${formatCurrencyBrl(displayVal / 12)}/mês`
+                                : annualVal && annualVal > 0
+                                  ? `Ou ${formatCurrencyBrl(annualVal)}/ano`
+                                  : 'Cobrança recorrente via Pix ou Cartão (Asaas)'}
+                            </p>
+                          </>
+                        )}
+                      </div>
+
+                      <ul className="mt-5 space-y-2.5">
+                        {highlights.map((h, hIdx) => (
+                          <li
+                            key={`${plan.id}-${hIdx}`}
+                            className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-slate-200"
+                          >
+                            <Check
+                              className="mt-0.5 h-4 w-4 text-[#0284C7] dark:text-[#F36319] shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span>{h}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <footer className="mt-8 space-y-2">
+                      {!unavailable && onOpenCheckout ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onOpenCheckout(product.slug, plan.id, cicloPlanos)}
+                            className={`w-full rounded-xl px-4 py-3 text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F36319] ${
+                              plan.destaque
+                                ? 'bg-[#06285A] text-white hover:bg-[#0D3878] dark:bg-[#F36319] dark:text-slate-950 dark:hover:bg-[#FF7A38]'
+                                : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-white/15 dark:bg-[#0B0F1D] dark:text-white dark:hover:bg-[#1D2745]'
+                            }`}
+                          >
+                            Assinar {plan.nome} ({cicloPlanos === 'anual' ? 'Anual' : 'Mensal'})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenDemoModal(currentModule.id)}
+                            className="w-full rounded-xl px-4 py-2 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+                          >
+                            Ou agendar demonstração
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onOpenDemoModal(currentModule.id)}
+                          className={`w-full rounded-xl px-4 py-3 text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F36319] ${
+                            plan.destaque
+                              ? 'bg-[#06285A] text-white hover:bg-[#0D3878] dark:bg-[#F36319] dark:text-slate-950 dark:hover:bg-[#FF7A38]'
+                              : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-white/15 dark:bg-[#0B0F1D] dark:text-white dark:hover:bg-[#1D2745]'
+                          }`}
+                        >
+                          Solicitar Proposta {plan.nome}
+                        </button>
+                      )}
+                    </footer>
+                  </motion.article>
+                );
+              })}
           </div>
         </div>
       </section>

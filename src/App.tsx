@@ -26,15 +26,26 @@ function isAdminHash(): boolean {
   return window.location.hash.toLowerCase().startsWith('#/admin');
 }
 
-function getTramiteCadastroRoute(): { view: 'cadastro' | 'pagamento'; checkoutId: string } | null {
+function getTramiteCadastroRoute(): {
+  view: 'cadastro' | 'pagamento';
+  checkoutId: string;
+  planoId?: string;
+  ciclo?: 'mensal' | 'anual';
+} | null {
   const hash = window.location.hash;
   const [pathPart, queryPart = ''] = hash.split('?');
   const normalized = pathPart.toLowerCase().replace(/\/+$/, '');
+  const params = new URLSearchParams(queryPart);
   if (normalized === '#/cadastro/tramite') {
-    return { view: 'cadastro', checkoutId: '' };
+    const cicloRaw = (params.get('ciclo') || '').toLowerCase();
+    return {
+      view: 'cadastro',
+      checkoutId: '',
+      planoId: params.get('plano') || undefined,
+      ciclo: cicloRaw === 'anual' ? 'anual' : 'mensal',
+    };
   }
   if (normalized === '#/cadastro/tramite/pagamento') {
-    const params = new URLSearchParams(queryPart);
     return { view: 'pagamento', checkoutId: params.get('checkout') || '' };
   }
   return null;
@@ -56,9 +67,12 @@ export default function App() {
     getSlugFromHash()
   );
   const [adminOpen, setAdminOpen] = useState<boolean>(() => isAdminHash());
-  const [tramiteRoute, setTramiteRoute] = useState<{ view: 'cadastro' | 'pagamento'; checkoutId: string } | null>(() =>
-    getTramiteCadastroRoute()
-  );
+  const [tramiteRoute, setTramiteRoute] = useState<{
+    view: 'cadastro' | 'pagamento';
+    checkoutId: string;
+    planoId?: string;
+    ciclo?: 'mensal' | 'anual';
+  } | null>(() => getTramiteCadastroRoute());
   const [selectedSegmentId, setSelectedSegmentId] = useState<NexaSegmentId>('lojas-varejo');
   const [isDark, setIsDark] = useState<boolean>(() => getInitialDarkMode());
   const [demoModalOpen, setDemoModalOpen] = useState(false);
@@ -66,6 +80,7 @@ export default function App() {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutSlug, setCheckoutSlug] = useState<string | undefined>(undefined);
   const [checkoutPlan, setCheckoutPlan] = useState<string | undefined>(undefined);
+  const [checkoutCiclo, setCheckoutCiclo] = useState<'mensal' | 'anual'>('mensal');
 
   const scrollTimerRef = useRef<number | null>(null);
   const skipNextHashScrollRef = useRef(false);
@@ -182,13 +197,17 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const navigateToTramiteCadastro = () => {
+  const navigateToTramiteCadastro = (planoId?: string, ciclo?: 'mensal' | 'anual') => {
     setAdminOpen(false);
     setActiveProductSlug(null);
-    setTramiteRoute({ view: 'cadastro', checkoutId: '' });
-    if (window.location.hash !== '#/cadastro/tramite') {
+    setTramiteRoute({ view: 'cadastro', checkoutId: '', planoId, ciclo });
+    const q = new URLSearchParams();
+    if (planoId) q.set('plano', planoId);
+    if (ciclo) q.set('ciclo', ciclo);
+    const targetHash = q.toString() ? `#/cadastro/tramite?${q.toString()}` : '#/cadastro/tramite';
+    if (window.location.hash !== targetHash) {
       skipNextHashScrollRef.current = true;
-      window.location.hash = '#/cadastro/tramite';
+      window.location.hash = targetHash;
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -210,9 +229,15 @@ export default function App() {
     setDemoModalOpen(true);
   };
 
-  const openCheckout = (slug?: string, planName?: string) => {
-    setCheckoutSlug(slug ?? activeProductSlug ?? 'tramite');
-    setCheckoutPlan(planName);
+  const openCheckout = (slug?: string, planId?: string, ciclo: 'mensal' | 'anual' = 'mensal') => {
+    const resolvedSlug = slug ?? activeProductSlug ?? 'tramite';
+    if (resolvedSlug === 'tramite' && planId) {
+      navigateToTramiteCadastro(planId, ciclo);
+      return;
+    }
+    setCheckoutSlug(resolvedSlug);
+    setCheckoutPlan(planId);
+    setCheckoutCiclo(ciclo);
     setCheckoutOpen(true);
   };
 
@@ -227,6 +252,8 @@ export default function App() {
   if (tramiteRoute?.view === 'cadastro') {
     return (
       <TramiteCadastroPage
+        initialPlanId={tramiteRoute.planoId}
+        initialCiclo={tramiteRoute.ciclo}
         onBackHome={() => navigateHome()}
         onGoToPagamento={navigateToTramitePagamento}
       />
@@ -314,7 +341,8 @@ export default function App() {
         <CheckoutModal
           isOpen={checkoutOpen}
           defaultProductSlug={checkoutSlug}
-          defaultPlanName={checkoutPlan}
+          defaultPlanId={checkoutPlan}
+          defaultCiclo={checkoutCiclo}
           onClose={() => setCheckoutOpen(false)}
         />
       </div>
