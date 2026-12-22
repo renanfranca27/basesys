@@ -97,7 +97,7 @@ export interface BasesysProduct {
   }[];
   modules: ProductModule[];
   caseStudy: ProductCaseStudy;
-  plans: ProductPlan[];
+  plans?: ProductPlan[];
 }
 
 export const NEXA_SEGMENTS: ProductModule[] = [
@@ -357,45 +357,8 @@ export const NEXA_PRODUCT: BasesysProduct = {
     company: 'Boutique & Calçados Horizonte',
     sector: 'Varejo de Moda · Segmento Lojas e Varejo',
   },
-  plans: [
-    {
-      name: 'NexaERP Essencial',
-      audience: 'Para negócios iniciando a gestão digital em 1 loja',
-      billingNote: 'Escolha seu segmento na ativação',
-      priceLabel: 'Sob consulta · PDV + Estoque + Financeiro',
-      highlights: [
-        'Módulo dedicado para 1 dos 4 segmentos disponíveis',
-        'PDV ágil, controle de estoque e fluxo de caixa',
-        'Cadastro completo de clientes e histórico de vendas',
-        'Suporte técnico nacional via chat e WhatsApp',
-      ],
-    },
-    {
-      name: 'NexaERP Completo',
-      audience: 'Operações em crescimento com foco fiscal e equipe',
-      billingNote: 'Implantação assistida e treinamento da equipe',
-      priceLabel: 'Sob consulta · Recursos completos do segmento',
-      recommended: true,
-      highlights: [
-        'Emissão ilimitada de NFC-e e NF-e integrada ao PDV',
-        'Recursos avançados: Grade/Crediário, Balança/Validade, KDS/Comanda ou Comissões/Agenda',
-        'Controle de permissões por usuário e auditoria de caixa',
-        'Painéis gerenciais de margem, lucro e metas de venda',
-      ],
-    },
-    {
-      name: 'NexaERP + Sob Medida',
-      audience: 'Empresas com múltiplas unidades ou demandas específicas',
-      billingNote: 'Escopo personalizado com engenharia Basesys',
-      priceLabel: 'Projeto customizado',
-      highlights: [
-        'Customizações de fluxo, relatórios e integrações exclusivas',
-        'Conexão com e-commerce, ERP externo ou aplicativos próprios',
-        'Migração assistida de cadastros a partir do sistema anterior',
-        'Acompanhamento técnico dedicado na entrada em produção',
-      ],
-    },
-  ],
+  // Planos carregados exclusivamente da BaseSys (/api/basesys-public/planos?sistema=nexaerp)
+  plans: [],
 };
 
 export const TRAMITE_MODULES: ProductModule[] = [
@@ -588,45 +551,8 @@ export const TRAMITE_PRODUCT: BasesysProduct = {
     company: 'Moraes & Associados',
     sector: 'Advocacia & Controladoria',
   },
-  plans: [
-    {
-      name: 'Trâmite Essencial',
-      audience: 'Para advogados autônomos e pequenos escritórios',
-      billingNote: 'Assinatura mensal · Pix ou Cartão via Asaas',
-      priceLabel: 'R$ 197/mês',
-      highlights: [
-        'Painel de prazos e agenda jurídica',
-        'Monitoramento de processos (DataJud + DJEN)',
-        'Cadastro de clientes, documentos e peças',
-        'Suporte nacional por equipe Basesys',
-      ],
-    },
-    {
-      name: 'Trâmite Escritório',
-      audience: 'Para escritórios com equipes, setores e controladoria',
-      billingNote: 'Assinatura mensal · Pix ou Cartão via Asaas',
-      priceLabel: 'R$ 347/mês',
-      recommended: true,
-      highlights: [
-        'Todos os recursos do plano Essencial',
-        'WhatsApp multi-equipe com setores configuráveis',
-        'Assistente virtual de triagem e resumo de processos',
-        'Financeiro completo: contratos, horas e despesas',
-      ],
-    },
-    {
-      name: 'Trâmite + Sob Medida',
-      audience: 'Para bancas jurídicas com integrações e fluxos exclusivos',
-      billingNote: 'Escopo personalizado com engenharia Basesys',
-      priceLabel: 'Projeto customizado',
-      highlights: [
-        'Integrações via API e webhooks dedicados',
-        'Migração assistida do acervo e cadastros',
-        'Customizações de relatórios e fluxos internos',
-        'Implantação e treinamento dedicados',
-      ],
-    },
-  ],
+  // Planos carregados exclusivamente da BaseSys (/api/basesys-public/planos?sistema=tramite)
+  plans: [],
 };
 
 export const PRODUCTS: BasesysProduct[] = [NEXA_PRODUCT, TRAMITE_PRODUCT];

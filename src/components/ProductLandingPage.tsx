@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -18,6 +18,7 @@ import {
 import { motion } from 'motion/react';
 import type { BasesysProduct, NexaSegmentId } from '../data/products';
 import { basesysPublicApi, type PlanoPublicoItem } from '../services/basesysApi';
+import { subscribeCatalogoPlanosAtualizado } from '../lib/planosSync';
 import { formatCurrencyBrl } from '../utils/cadastroValidation';
 import { ProductPreviewFrame } from './ProductPreviewFrame';
 import { LeadCaptureForm } from './LeadCaptureForm';
@@ -74,28 +75,26 @@ export function ProductLandingPage({
   const [planosLoading, setPlanosLoading] = useState<boolean>(true);
   const [planosError, setPlanosError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let mounted = true;
+  const loadPlanosPublicos = useCallback(async () => {
     setPlanosLoading(true);
     setPlanosError(null);
-    basesysPublicApi
-      .listarPlanosPublicos(sistemaPublico)
-      .then((res) => {
-        if (!mounted) return;
-        setPlanosPublicos(Array.isArray(res.planos) ? res.planos : []);
-      })
-      .catch((err) => {
-        if (!mounted) return;
-        setPlanosPublicos([]);
-        setPlanosError(err instanceof Error ? err.message : 'Não foi possível carregar os planos oficiais.');
-      })
-      .finally(() => {
-        if (mounted) setPlanosLoading(false);
-      });
-    return () => {
-      mounted = false;
-    };
+    try {
+      const res = await basesysPublicApi.listarPlanosPublicos(sistemaPublico);
+      setPlanosPublicos(Array.isArray(res.planos) ? res.planos : []);
+    } catch (err) {
+      setPlanosPublicos([]);
+      setPlanosError(err instanceof Error ? err.message : 'Não foi possível carregar os planos oficiais.');
+    } finally {
+      setPlanosLoading(false);
+    }
   }, [sistemaPublico]);
+
+  useEffect(() => {
+    void loadPlanosPublicos();
+    return subscribeCatalogoPlanosAtualizado(() => {
+      void loadPlanosPublicos();
+    }, { sistema: sistemaPublico });
+  }, [loadPlanosPublicos, sistemaPublico]);
 
   useEffect(() => {
     if (!initialSegmentId) return;
@@ -640,25 +639,31 @@ export function ProductLandingPage({
               </h2>
             </div>
 
-            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-white/10 dark:bg-[#11172B]">
+            <div
+              role="group"
+              aria-label="Periodicidade de cobrança"
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-white/15 dark:bg-[#11172B]"
+            >
               <button
                 type="button"
+                aria-pressed={cicloPlanos === 'mensal'}
                 onClick={() => setCicloPlanos('mensal')}
                 className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   cicloPlanos === 'mensal'
                     ? 'bg-white text-[#06285A] shadow-sm dark:bg-[#F36319] dark:text-slate-950'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                    : 'bg-transparent text-slate-600 hover:text-slate-900 dark:bg-transparent dark:text-slate-200 dark:hover:text-white'
                 }`}
               >
                 Mensal
               </button>
               <button
                 type="button"
+                aria-pressed={cicloPlanos === 'anual'}
                 onClick={() => setCicloPlanos('anual')}
                 className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   cicloPlanos === 'anual'
                     ? 'bg-white text-[#06285A] shadow-sm dark:bg-[#F36319] dark:text-slate-950'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                    : 'bg-transparent text-slate-600 hover:text-slate-900 dark:bg-transparent dark:text-slate-200 dark:hover:text-white'
                 }`}
               >
                 Anual
@@ -698,22 +703,26 @@ export function ProductLandingPage({
                     ? annualVal === null || !Number.isFinite(annualVal) || annualVal <= 0
                     : !Number.isFinite(monthlyVal) || monthlyVal <= 0;
                 const displayVal = cicloPlanos === 'anual' ? annualVal ?? 0 : monthlyVal;
+                const rawRecursos =
+                  typeof plan.recursos === 'string'
+                    ? plan.recursos
+                        .split(/[\n•,]/)
+                        .map((r) => r.trim())
+                        .filter(Boolean)
+                    : [];
+                const hasUsuario = rawRecursos.some((r) => /usu[áa]rio/i.test(r));
+                const hasNotas = rawRecursos.some((r) => /notas?\s*\/\s*m[êe]s|notas\s+ilimitadas/i.test(r));
                 const highlights = [
-                  ...(typeof plan.max_usuarios === 'number' && plan.max_usuarios > 0
+                  ...(!hasUsuario && typeof plan.max_usuarios === 'number' && plan.max_usuarios > 0
                     ? [plan.max_usuarios === 1 ? '1 usuário incluso' : `Até ${plan.max_usuarios} usuários`]
                     : []),
-                  ...(plan.limites?.max_notas_mes ? [`Até ${plan.limites.max_notas_mes} notas/mês`] : []),
+                  ...(!hasNotas && plan.limites?.max_notas_mes ? [`Até ${plan.limites.max_notas_mes} notas/mês`] : []),
                   ...(plan.limites?.max_lojas ? [`Até ${plan.limites.max_lojas} lojas/filiais`] : []),
                   ...(plan.limites?.max_produtos ? [`Até ${plan.limites.max_produtos} produtos`] : []),
                   ...(plan.limites?.max_processos ? [`Até ${plan.limites.max_processos} processos`] : []),
                   ...(plan.limites?.max_clientes ? [`Até ${plan.limites.max_clientes} clientes`] : []),
                   ...(plan.limites?.armazenamento_gb ? [`${plan.limites.armazenamento_gb} GB de armazenamento`] : []),
-                  ...(typeof plan.recursos === 'string'
-                    ? plan.recursos
-                        .split(/[\n•,]/)
-                        .map((r) => r.trim())
-                        .filter(Boolean)
-                    : []),
+                  ...rawRecursos,
                 ];
 
                 return (

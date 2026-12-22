@@ -62,6 +62,7 @@ async function reqBackend<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   const res = await fetch(`${BASESYS_BACKEND_URL}${path}`, {
     ...init,
+    cache: 'no-store',
     headers,
   });
 
@@ -877,8 +878,9 @@ export const basesysApi = {
       },
     ),
 
-  // Checkout Público (Asaas: Pix e Cartão via endpoint público legado)
-  getPlanosPublicos: () => reqLegacy<{ planos?: any[]; data?: any[] } | any[]>('/api/planos'),
+  // Checkout Público (BaseSys como fonte única de verdade para planos)
+  getPlanosPublicos: (sistema: 'nexaerp' | 'tramite' = 'nexaerp') =>
+    basesysPublicApi.listarPlanosPublicos(sistema),
   iniciarPix: (body: Record<string, any>) =>
     reqLegacy<{
       paymentId?: string;
@@ -913,6 +915,7 @@ async function reqPublic<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   const res = await fetch(`${BASESYS_BACKEND_URL}${path}`, {
     ...init,
+    cache: 'no-store',
     headers,
   });
   const data = await res.json().catch(() => ({}));
@@ -923,7 +926,13 @@ async function reqPublic<T>(path: string, init: RequestInit = {}): Promise<T> {
       data?.erro ||
       data?.error ||
       `Erro HTTP ${res.status}`;
-    throw new Error(msg);
+    const err = Object.assign(new Error(msg), {
+      status: res.status,
+      codigo: data?.codigo || null,
+      valor_atual: data?.valor_atual ?? null,
+      catalogo_versao: data?.catalogo_versao ?? null,
+    });
+    throw err;
   }
   return data as T;
 }
@@ -966,6 +975,7 @@ export interface CadastroNexaPayload {
   segmento_codigo: 'lojas' | 'mercados' | 'bares' | 'saloes';
   plano_id: string;
   ciclo_cobranca: 'mensal' | 'anual';
+  valor_esperado?: number;
 }
 
 export interface CadastroNexaResponse {
@@ -1040,6 +1050,7 @@ export interface CadastroTramitePayload {
   responsavel_email: string;
   plano_id: string;
   ciclo_cobranca: 'mensal' | 'anual';
+  valor_esperado?: number;
 }
 
 export interface CadastroTramiteResponse {
@@ -1115,9 +1126,23 @@ export interface PagarCheckoutTramiteResponse {
 
 export const basesysPublicApi = {
   listarPlanosPublicos: (sistema = 'tramite') =>
-    reqPublic<{ sistema: string; planos: PlanoPublicoItem[] }>(
-      `/api/basesys-public/planos?sistema=${encodeURIComponent(sistema)}`,
-    ),
+    reqPublic<{
+      sistema: string;
+      catalogo_versao?: number;
+      catalogo_versao_global?: number;
+      atualizado_em?: string | null;
+      planos: PlanoPublicoItem[];
+    }>(`/api/basesys-public/planos?sistema=${encodeURIComponent(sistema)}`),
+
+  obterPlanoPublico: (idOrCodigo: string, sistema?: 'nexaerp' | 'tramite') => {
+    const qs = sistema ? `?sistema=${encodeURIComponent(sistema)}` : '';
+    return reqPublic<{
+      sistema: string;
+      catalogo_versao?: number;
+      atualizado_em?: string | null;
+      plano: PlanoPublicoItem;
+    }>(`/api/basesys-public/planos/${encodeURIComponent(idOrCodigo)}${qs}`);
+  },
 
   criarCadastroTramite: (payload: CadastroTramitePayload) =>
     reqPublic<CadastroTramiteResponse>('/api/basesys-public/cadastros/tramite', {

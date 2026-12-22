@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { basesysPublicApi, type PlanoPublicoItem } from '../services/basesysApi';
+import { subscribeCatalogoPlanosAtualizado } from '../lib/planosSync';
 import {
   BRAZILIAN_STATES,
   formatarCEP,
@@ -142,6 +143,9 @@ export function TramiteCadastroPage({
 
   useEffect(() => {
     void loadPlanos();
+    return subscribeCatalogoPlanosAtualizado(() => {
+      void loadPlanos();
+    }, { sistema: 'tramite' });
   }, [loadPlanos]);
 
   // Se alternar para Anual e o plano selecionado não tiver valor anual válido, limpa ou seleciona um válido
@@ -345,6 +349,7 @@ export function TramiteCadastroPage({
         responsavel_email: email.trim().toLowerCase(),
         plano_id: planoAtual!.id,
         ciclo_cobranca: isAnnual ? 'anual' : 'mensal',
+        valor_esperado: isAnnual ? Number(planoAtual!.valor_anual) : Number(planoAtual!.valor_mensal),
       });
 
       try {
@@ -354,7 +359,10 @@ export function TramiteCadastroPage({
       }
 
       onGoToPagamento(res.checkout_id);
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.codigo === 'CATALOGO_DESATUALIZADO') {
+        await loadPlanos();
+      }
       setSubmitError(
         err instanceof Error
           ? err.message

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { basesysApi } from "../../services/basesysApi";
+import { calcularValorAnual } from "../../lib/planosSync";
 import {
   api,
   type AdminConfigFinanceiroV2,
@@ -667,9 +668,7 @@ const ConfiguracoesSistema = ({
     setEditPlanoDescricao(plano.descricao || "");
     setEditPlanoPreco(plano.precoMensal.toFixed(2).replace(".", ","));
     setEditPlanoPrecoAnual(
-      plano.precoAnual !== null && plano.precoAnual !== undefined
-        ? plano.precoAnual.toFixed(2).replace(".", ",")
-        : "",
+      calcularValorAnual(plano.precoMensal).toFixed(2).replace(".", ","),
     );
     setEditPlanoOrdem(String(plano.ordem ?? 0));
     setEditPlanoMaxUsuarios(plano.maxUsuarios ? String(plano.maxUsuarios) : "");
@@ -812,9 +811,18 @@ const ConfiguracoesSistema = ({
     if (Math.abs(safePrice - plano.precoMensal) < 0.001) return;
     setErroSalvar(null);
     try {
-      await api.planos.update(plano.id, { precoMensal: safePrice });
+      const updated = await api.planos.update(plano.id, {
+        precoMensal: safePrice,
+        recalcular_anual: true,
+      });
+      const novoAnual =
+        updated?.preco_anual !== null && updated?.preco_anual !== undefined
+          ? Number(updated.preco_anual)
+          : calcularValorAnual(safePrice);
       setPlanos((prev) =>
-        prev.map((p) => (p.id === plano.id ? { ...p, precoMensal: safePrice } : p)),
+        prev.map((p) =>
+          p.id === plano.id ? { ...p, precoMensal: safePrice, precoAnual: novoAnual } : p,
+        ),
       );
       setSalvoSucesso(true);
       setTimeout(() => setSalvoSucesso(false), 3000);
@@ -1619,21 +1627,32 @@ const ConfiguracoesSistema = ({
                             type="text"
                             placeholder="Ex: 149,90"
                             value={novoPlanoPreco}
-                            onChange={(e) => setNovoPlanoPreco(e.target.value)}
+                            onChange={(e) => {
+                              const rawVal = e.target.value;
+                              setNovoPlanoPreco(rawVal);
+                              const parsed = parsePriceInput(rawVal);
+                              if (!Number.isNaN(parsed) && parsed >= 0) {
+                                setNovoPlanoPrecoAnual(
+                                  calcularValorAnual(parsed).toFixed(2).replace(".", ","),
+                                );
+                              } else if (!rawVal.trim()) {
+                                setNovoPlanoPrecoAnual("");
+                              }
+                            }}
                             required
                             className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                           />
                         </div>
                         <div>
                           <label className="block text-sm font-medium text-gray-700 mb-1">
-                            Preço Anual (R$)
+                            Preço Anual (12× automático)
                           </label>
                           <input
                             type="text"
-                            placeholder="Opcional"
+                            readOnly
+                            placeholder="Calculado (12×)"
                             value={novoPlanoPrecoAnual}
-                            onChange={(e) => setNovoPlanoPrecoAnual(e.target.value)}
-                            className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                            className="w-full rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-600 cursor-not-allowed focus:outline-none"
                           />
                         </div>
                         <div>
@@ -1801,21 +1820,30 @@ const ConfiguracoesSistema = ({
                           <input
                             type="text"
                             value={editPlanoPreco}
-                            onChange={(e) => setEditPlanoPreco(e.target.value)}
+                            onChange={(e) => {
+                              const rawVal = e.target.value;
+                              setEditPlanoPreco(rawVal);
+                              const parsed = parsePriceInput(rawVal);
+                              if (!Number.isNaN(parsed) && parsed >= 0) {
+                                setEditPlanoPrecoAnual(
+                                  calcularValorAnual(parsed).toFixed(2).replace(".", ","),
+                                );
+                              }
+                            }}
                             required
                             className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                           />
                         </div>
                         <div>
                           <label className="block text-sm font-medium text-gray-700 mb-1">
-                            Preço Anual (R$)
+                            Preço Anual (12× automático)
                           </label>
                           <input
                             type="text"
-                            placeholder="Opcional"
+                            readOnly
+                            placeholder="Calculado (12×)"
                             value={editPlanoPrecoAnual}
-                            onChange={(e) => setEditPlanoPrecoAnual(e.target.value)}
-                            className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                            className="w-full rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-600 cursor-not-allowed focus:outline-none"
                           />
                         </div>
                         <div>

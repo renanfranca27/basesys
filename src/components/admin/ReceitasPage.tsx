@@ -28,6 +28,7 @@ import {
   ArrowPathIcon,
 } from "@heroicons/react/24/outline";
 import { basesysApi, type AdminUser } from "../../services/basesysApi";
+import { subscribeCatalogoPlanosAtualizado } from "../../lib/planosSync";
 import { getUser, type AdminPlataformaNivel } from "../../lib/nexaerpAdminAdapter";
 import {
   computeClientSideAnalytics,
@@ -172,6 +173,9 @@ const Receita = ({ nivel }: { nivel?: AdminPlataformaNivel | null }) => {
 
   useEffect(() => {
     void carregarDados();
+    return subscribeCatalogoPlanosAtualizado(() => {
+      void carregarDados();
+    }, { revalidateOnFocus: false });
   }, [carregarDados]);
 
   const rec = data?.receita;

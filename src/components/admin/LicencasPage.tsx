@@ -47,6 +47,7 @@ import {
   type ClienteVinculo,
   type PlanoCentral,
 } from "../../services/basesysApi";
+import { subscribeCatalogoPlanosAtualizado } from "../../lib/planosSync";
 
 import {
   BuildingOffice2Icon,
@@ -852,8 +853,20 @@ export default function LicencasPage({
         });
       }
     });
+    const unsubscribe = subscribeCatalogoPlanosAtualizado(async () => {
+      await carregarBasePainel();
+      try {
+        const res = await basesysApi.getPlanos("tramite");
+        if (active) {
+          setPlanosTramite(Array.isArray(res?.planos) ? res.planos.filter((p) => p.ativo) : []);
+        }
+      } catch {
+        /* silencioso */
+      }
+    }, { revalidateOnFocus: false });
   return () => {
       active = false;
+      unsubscribe();
     };
   }, [carregarBasePainel]);
 
@@ -4774,13 +4787,19 @@ export default function LicencasPage({
                             setModalError(null);
                             const nextOpen = !mostrarFormTramite;
                             setMostrarFormTramite(nextOpen);
-                            if (nextOpen && planosTramite.length === 0) {
+                            if (nextOpen) {
                               try {
                                 const res = await basesysApi.getPlanos("tramite");
                                 const lista = Array.isArray(res?.planos) ? res.planos.filter((p) => p.ativo) : [];
                                 setPlanosTramite(lista);
                                 if (lista[0]) {
-                                  setFormTramite((prev) => ({ ...prev, planoCodigo: prev.planoCodigo || lista[0].codigo }));
+                                  setFormTramite((prev) => ({
+                                    ...prev,
+                                    planoCodigo:
+                                      prev.planoCodigo && lista.some((pl) => pl.codigo === prev.planoCodigo)
+                                        ? prev.planoCodigo
+                                        : lista[0].codigo,
+                                  }));
                                 }
                               } catch {
                                 /* silencioso: erro exibido ao submeter */

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Check, CheckCircle2, Copy, CreditCard, Loader2, QrCode, ShieldCheck, X } from 'lucide-react';
 import { basesysPublicApi, type PlanoPublicoItem } from '../services/basesysApi';
+import { subscribeCatalogoPlanosAtualizado } from '../lib/planosSync';
 import {
   BRAZILIAN_STATES,
   formatarCEP,
@@ -125,6 +126,13 @@ export function CheckoutModal({
     void carregarPlanos(prod, defaultPlanId, defaultPlanName);
   }, [isOpen, defaultProductSlug, defaultPlanId, defaultPlanName, defaultCiclo, carregarPlanos]);
 
+  useEffect(() => {
+    if (!isOpen || sessaoAtiva) return;
+    return subscribeCatalogoPlanosAtualizado(() => {
+      void carregarPlanos(sistema, planoId);
+    }, { sistema });
+  }, [isOpen, sessaoAtiva, sistema, planoId, carregarPlanos]);
+
   // Polling real até validação do webhook Asaas na BaseSys
   useEffect(() => {
     if (!sessaoAtiva || sucesso) return;
@@ -204,6 +212,7 @@ export function CheckoutModal({
         responsavel_email: responsavelEmail.trim().toLowerCase(),
         plano_id: planoAtual.id,
         ciclo_cobranca: ciclo,
+        valor_esperado: precoAtual,
       };
 
       const cadastro =
@@ -256,7 +265,10 @@ export function CheckoutModal({
         planoNome: cadastro.plano.nome,
         pix: pag.pix || null,
       });
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.codigo === 'CATALOGO_DESATUALIZADO') {
+        await carregarPlanos(sistema, planoId);
+      }
       setErro(err instanceof Error ? err.message : 'Não foi possível concluir a contratação.');
     } finally {
       setEnviando(false);

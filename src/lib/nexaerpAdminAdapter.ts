@@ -1,4 +1,5 @@
 import { BASESYS_BACKEND_URL, basesysApi, getAdminToken } from '../services/basesysApi';
+import { notificarCatalogoPlanosAtualizado } from './planosSync';
 
 export type AdminPlataformaNivel = 'superadmin' | 'admin' | 'suporte' | 'financeiro';
 
@@ -253,7 +254,11 @@ async function basesysReq<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
-  const res = await fetch(`${BASESYS_BACKEND_URL}/api/basesys-admin${path}`, { ...init, headers });
+  const res = await fetch(`${BASESYS_BACKEND_URL}/api/basesys-admin${path}`, {
+    ...init,
+    cache: 'no-store',
+    headers,
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data?.erro || data?.message || `Erro HTTP ${res.status}`);
@@ -650,7 +655,7 @@ export const api = {
           : body.valor_anual !== undefined && body.valor_anual !== null && body.valor_anual !== ''
             ? Number(body.valor_anual)
             : null;
-      const res = await basesysReq<{ plano: any }>('/planos', {
+      const res = await basesysReq<{ plano: any; catalogo_versao?: number }>('/planos', {
         method: 'POST',
         body: JSON.stringify({
           sistema,
@@ -659,6 +664,7 @@ export const api = {
           descricao: body.descricao || null,
           valor_mensal: Number(body.precoMensal ?? body.valor_mensal ?? 0),
           valor_anual: valorAnual,
+          ...(body.recalcular_anual !== undefined ? { recalcular_anual: Boolean(body.recalcular_anual) } : {}),
           destaque: Boolean(body.destaque),
           ativo: body.ativo !== false,
           ordem: body.ordem !== undefined && body.ordem !== null && body.ordem !== '' ? Number(body.ordem) : 0,
@@ -672,6 +678,7 @@ export const api = {
               : [],
         }),
       });
+      notificarCatalogoPlanosAtualizado(res.plano?.sistema || sistema, res.catalogo_versao);
       return mapPlanoCentralToV2(res.plano);
     },
     update: async (id: string, body: Record<string, any>) => {
@@ -684,6 +691,9 @@ export const api = {
       if (body.precoAnual !== undefined || body.valor_anual !== undefined) {
         const rawAnual = body.precoAnual !== undefined ? body.precoAnual : body.valor_anual;
         payload.valor_anual = rawAnual !== null && rawAnual !== '' ? Number(rawAnual) : null;
+      }
+      if (body.recalcular_anual !== undefined) {
+        payload.recalcular_anual = Boolean(body.recalcular_anual);
       }
       if (body.ordem !== undefined) {
         payload.ordem = body.ordem !== null && body.ordem !== '' ? Number(body.ordem) : 0;
@@ -700,20 +710,28 @@ export const api = {
             ? body.moduloIds
             : [];
       }
-      const res = await basesysReq<{ plano: any }>(`/planos/${encodeURIComponent(id)}`, {
+      const res = await basesysReq<{ plano: any; catalogo_versao?: number }>(`/planos/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         body: JSON.stringify(payload),
       });
+      notificarCatalogoPlanosAtualizado(res.plano?.sistema, res.catalogo_versao);
       return mapPlanoCentralToV2(res.plano);
     },
-    delete: (id: string) => basesysReq<any>(`/planos/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    atualizarModulos: (id: string, body: Record<string, any>) =>
-      basesysReq<any>(`/planos/${encodeURIComponent(id)}`, {
+    delete: async (id: string) => {
+      const res = await basesysReq<any>(`/planos/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      notificarCatalogoPlanosAtualizado(res?.plano?.sistema, res?.catalogo_versao);
+      return res;
+    },
+    atualizarModulos: async (id: string, body: Record<string, any>) => {
+      const res = await basesysReq<any>(`/planos/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         body: JSON.stringify({
           modulos_slugs: Array.isArray(body.moduloIds) ? body.moduloIds : Array.isArray(body.modulos_slugs) ? body.modulos_slugs : [],
         }),
-      }),
+      });
+      notificarCatalogoPlanosAtualizado(res?.plano?.sistema, res?.catalogo_versao);
+      return res;
+    },
   },
   modelos: {
     listarCatalogo: async (sistema: 'nexaerp' | 'tramite' = 'nexaerp') => {
